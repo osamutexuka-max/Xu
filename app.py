@@ -44,18 +44,7 @@ if "last_audio" not in st.session_state:
     st.session_state.last_audio = None
 
 def get_model(client):
-    if st.session_state.get("model_ok"):
-        return st.session_state.model_ok
-    try:
-        for m in client.models.list():
-            name = m.name.replace("models/", "")
-            if "gemini" in name and "flash" in name:
-                st.session_state.model_ok = name
-                return name
-    except:
-        pass
-    st.session_state.model_ok = "gemini-2.5-flash"
-    return "gemini-2.5-flash"
+    return "gemini-3.5-flash-lite"
 
 def cari_web(q):
     hasil = ""
