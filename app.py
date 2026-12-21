@@ -80,13 +80,20 @@ def run_python(code):
         os.chdir("/tmp")
         buf = io.StringIO()
         import contextlib
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        plt.close("all")
         with contextlib.redirect_stdout(buf):
             exec(code, {})
         output = buf.getvalue()
+        if not os.path.exists(plot_path):
+            plt.savefig(plot_path, bbox_inches="tight")
         os.chdir(old)
         if os.path.exists(plot_path):
             with open(plot_path, "rb") as f:
                 plot_bytes = f.read()
+        plt.close("all")
     except Exception:
         output = traceback.format_exc()
     return output, plot_bytes
