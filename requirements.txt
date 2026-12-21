@@ -5,3 +5,9 @@ fpdf2
 matplotlib
 gTTS
 SpeechRecognition
+PyPDF2
+python-docx
+openpyxl
+pandas
+Pillow
+requests
