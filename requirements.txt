@@ -3,3 +3,5 @@ google-genai
 duckduckgo-search
 fpdf2
 matplotlib
+gTTS
+SpeechRecognition
