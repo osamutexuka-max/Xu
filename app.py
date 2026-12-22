@@ -3,29 +3,75 @@ import os, re, io, traceback, tempfile, random, urllib.parse
 import requests
 
 st.set_page_config(page_title="Manus Agent", page_icon="⚡", layout="centered")
-st.markdown("""
-<style>
-.stApp { background-color: #f0f4ff; }
-.stButton button { background-color: #2563eb; color: white; border-radius: 10px; }
-</style>
-""", unsafe_allow_html=True)
+
+# Inisialisasi session
+for k, v in [("messages", None), ("last_report", ""), ("last_plot", None), ("last_image", None), ("last_audio", None), ("uploaded_text", ""), ("uploaded_image_bytes", None), ("uploaded_image_mime", None), ("uploaded_name", ""), ("logged_in", False), ("dark", False)]:
+    if k not in st.session_state:
+        if k == "messages":
+            st.session_state[k] = [{"role":"assistant","content":"Halo! Saya Manus Agent. Saya ingat chat, bisa baca file, buatkan gambar, grafik, dan suara."}]
+        else:
+            st.session_state[k] = v
+
+dark_mode = st.session_state.get("dark", False)
+if dark_mode:
+    st.markdown("""
+    <style>
+    .stApp { background-color: #0e1117; color: white; }
+    .stMarkdown, .stText, p, h1, h2, h3 { color: white !important; }
+    .stButton button { background-color: #2563eb; color: white; border-radius: 10px; }
+    </style>
+    """, unsafe_allow_html=True)
+else:
+    st.markdown("""
+    <style>
+    .stApp { background-color: #f0f4ff; }
+    .stButton button { background-color: #2563eb; color: white; border-radius: 10px; }
+    </style>
+    """, unsafe_allow_html=True)
 
 st.title("⚡ Manus Agent")
 st.caption("Chat + Search + Python + Download + Suara + Upload + Gambar")
 
 api_key = None
+app_password = None
 try:
     api_key = st.secrets["GEMINI_API_KEY"]
     st.success("✅ API Key Otomatis Aktif!")
 except:
     pass
+try:
+    app_password = st.secrets["APP_PASSWORD"]
+except:
+    pass
+
+# 6. Password Gate
+if app_password and not st.session_state.get("logged_in"):
+    st.warning("🔒 Aplikasi terkunci. Masukkan password.")
+    pwd = st.text_input("Password", type="password")
+    if st.button("Masuk"):
+        if pwd == app_password:
+            st.session_state.logged_in = True
+            st.rerun()
+        else:
+            st.error("Password salah!")
+    st.stop()
 
 with st.sidebar:
     st.header("Pengaturan")
     if not api_key:
         api_key = st.text_input("Gemini API Key", type="password")
+    # 4. Pilih Model
+    st.subheader("🤖 Model AI")
+    pilihan = st.radio("Pilih model:", ["Hemat (Cepat)", "Pintar (Teliti)"])
+    model_name = "gemini-3.5-flash-lite" if pilihan.startswith("Hemat") else "gemini-3.5-flash"
+    st.caption(f"Model aktif: {model_name}")
+    # 6. Mode Gelap
+    dark = st.checkbox("🌙 Mode Gelap", value=dark_mode)
+    if dark != dark_mode:
+        st.session_state.dark = dark
+        st.rerun()
     if st.button("🧹 Bersihkan Chat"):
-        st.session_state.messages = []
+        st.session_state.messages = [{"role":"assistant","content":"Chat dibersihkan. Halo! Saya Manus Agent."}]
         st.session_state.last_report = ""
         st.session_state.last_plot = None
         st.session_state.last_image = None
@@ -34,19 +80,13 @@ with st.sidebar:
         st.session_state.uploaded_image_bytes = None
         st.rerun()
 
-if "messages" not in st.session_state:
-    st.session_state.messages = [{"role":"assistant","content":"Halo! Saya Manus Agent. Saya sekarang ingat chat, bisa baca file upload, dan bisa buatkan gambar. Coba ketik, ngomong, atau upload file."}]
-if "last_report" not in st.session_state: st.session_state.last_report = ""
-if "last_plot" not in st.session_state: st.session_state.last_plot = None
-if "last_image" not in st.session_state: st.session_state.last_image = None
-if "last_audio" not in st.session_state: st.session_state.last_audio = None
-if "uploaded_text" not in st.session_state: st.session_state.uploaded_text = ""
-if "uploaded_image_bytes" not in st.session_state: st.session_state.uploaded_image_bytes = None
-if "uploaded_image_mime" not in st.session_state: st.session_state.uploaded_image_mime = None
-if "uploaded_name" not in st.session_state: st.session_state.uploaded_name = ""
-
-def get_model(client):
-    return "gemini-3.5-flash-lite"
+def panggil_gemini(client, model, contents):
+    try:
+        return client.models.generate_content(model=model, contents=contents)
+    except Exception as e:
+        if model != "gemini-3.5-flash-lite" and ("404" in str(e) or "NOT_FOUND" in str(e)):
+            return client.models.generate_content(model="gemini-3.5-flash-lite", contents=contents)
+        raise e
 
 def cari_web(q):
     hasil = ""
@@ -99,6 +139,41 @@ def buat_pdf_bytes(text):
     clean = text.encode('latin-1', 'ignore').decode('latin-1')
     pdf.multi_cell(0, 8, clean)
     return bytes(pdf.output())
+
+# 5. Export Word
+def buat_docx_bytes(text):
+    import docx
+    doc = docx.Document()
+    doc.add_heading('Manus Agent - Jawaban', 0)
+    for line in text.split('\n'):
+        s = line.strip()
+        if not s: continue
+        if s.startswith('# '): doc.add_heading(s[2:], 1)
+        elif s.startswith('## '): doc.add_heading(s[3:], 2)
+        elif s.startswith('- ') or s.startswith('* '): doc.add_paragraph(s[2:], style='List Bullet')
+        else: doc.add_paragraph(s)
+    buf = io.BytesIO(); doc.save(buf); buf.seek(0)
+    return buf.read()
+
+# 5. Export Excel
+def buat_excel_bytes(text):
+    from openpyxl import Workbook
+    wb = Workbook(); ws = wb.active; ws.title = "Jawaban"
+    rows = []
+    for line in text.split('\n'):
+        if '|' in line:
+            cells = [c.strip() for c in line.strip().strip('|').split('|')]
+            if all(set(c) <= set('-: ') for c in cells): continue
+            rows.append(cells)
+    if rows:
+        for r in rows: ws.append(r)
+    else:
+        ws.append(["Isi Jawaban"])
+        for line in text.split('\n'): ws.append([line])
+    for col in ws.columns:
+        ws.column_dimensions[col[0].column_letter].width = 30
+    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
+    return buf.read()
 
 def text_to_speech(text):
     try:
@@ -155,7 +230,6 @@ def buat_gambar(prompt_text):
     r.raise_for_status()
     return r.content
 
-# Upload File
 with st.expander("📁 Upload File (PDF, Word, Excel, TXT, Foto)"):
     up = st.file_uploader("Pilih file dari HP", type=["pdf","txt","docx","xlsx","csv","png","jpg","jpeg"], key="uploader")
     if up:
@@ -165,12 +239,9 @@ with st.expander("📁 Upload File (PDF, Word, Excel, TXT, Foto)"):
         st.session_state.uploaded_image_mime = mime
         st.session_state.uploaded_name = up.name
         st.success(f"✅ File terbaca: {up.name}")
-        if ib:
-            st.image(ib, caption=up.name, width=200)
-        elif t:
-            st.text(t[:1000])
+        if ib: st.image(ib, caption=up.name, width=200)
+        elif t: st.text(t[:1000])
 
-# Tampilkan chat
 for msg in st.session_state.messages:
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
@@ -181,14 +252,17 @@ for msg in st.session_state.messages:
                 st.image(st.session_state.last_image, caption="Gambar AI")
 
 if st.session_state.last_report:
-    c1, c2, c3, c4 = st.columns(4)
+    c1, c2, c3 = st.columns(3)
     with c1: st.download_button("📥 .MD", st.session_state.last_report, "jawaban.md")
     with c2: st.download_button("📥 .PDF", buat_pdf_bytes(st.session_state.last_report), "jawaban.pdf")
     with c3:
         if st.button("🔊 Suara"):
             with st.spinner("Membuat suara..."):
                 st.session_state.last_audio = text_to_speech(st.session_state.last_report)
-    with c4:
+    c4, c5, c6 = st.columns(3)
+    with c4: st.download_button("📥 .DOCX", buat_docx_bytes(st.session_state.last_report), "jawaban.docx")
+    with c5: st.download_button("📥 .XLSX", buat_excel_bytes(st.session_state.last_report), "jawaban.xlsx")
+    with c6:
         if st.session_state.last_image:
             st.download_button("🖼️ Gambar", st.session_state.last_image, "gambar.png", mime="image/png")
     if st.session_state.last_audio:
@@ -246,27 +320,24 @@ if prompt:
             try:
                 from google import genai
                 client = genai.Client(api_key=api_key)
-                model = get_model(client)
                 web = cari_web(prompt)
-                # 1. Ingatan Chat: ambil 6 chat terakhir
                 history = "\n".join([f"{m['role']}: {m['content'][:600]}" for m in st.session_state.messages[-7:-1]])
                 file_ctx = st.session_state.uploaded_text[:6000] if st.session_state.uploaded_text else "Tidak ada file"
-                full = f"Riwayat chat sebelumnya:\n{history}\n\nIsi file upload ({st.session_state.uploaded_name}):\n{file_ctx}\n\nPertanyaan baru: {prompt}\n\nHasil pencarian web:\n{web}\n\nJawab lengkap Bahasa Indonesia, ingat riwayat di atas. Jika ada file, jawab berdasarkan file. Jika perlu hitungan/grafik, sertakan kode Python dalam blok ```python ... ```"
-                # Jika ada foto, kirim visual juga
+                full = f"Riwayat chat sebelumnya:\n{history}\n\nIsi file upload ({st.session_state.uploaded_name}):\n{file_ctx}\n\nPertanyaan baru: {prompt}\n\nHasil pencarian web:\n{web}\n\nJawab lengkap Bahasa Indonesia, ingat riwayat di atas. Jika ada file, jawab berdasarkan file. Jika perlu hitungan/grafik, sertakan kode Python dalam blok kode python."
                 if st.session_state.uploaded_image_bytes:
                     try:
                         from google.genai import types
                         part = types.Part.from_bytes(data=st.session_state.uploaded_image_bytes, mime_type=st.session_state.uploaded_image_mime)
-                        resp = client.models.generate_content(model=model, contents=[full, part])
+                        resp = panggil_gemini(client, model_name, [full, part])
                     except:
-                        resp = client.models.generate_content(model=model, contents=full)
+                        resp = panggil_gemini(client, model_name, full)
                 else:
-                    resp = client.models.generate_content(model=model, contents=full)
+                    resp = panggil_gemini(client, model_name, full)
                 jawaban = resp.text
                 code = extract_code(jawaban)
                 if code:
                     out, plot_bytes = run_python(code)
-                    if out: jawaban += f"\n\n**Hasil Python:**\n```\n{out}\n```"
+                    if out: jawaban += f"\n\nHasil Python:\n{out}\n"
                     st.session_state.last_plot = plot_bytes
                 else:
                     st.session_state.last_plot = None
