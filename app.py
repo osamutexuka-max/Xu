@@ -29,7 +29,7 @@ else:
     </style>
     """, unsafe_allow_html=True)
 
-st.title("⚡ Manus Agent")
+st.title("⚡ osamu Agent")
 st.caption("Chat + Search + Python + Download + Suara + Upload + Gambar")
 
 api_key = None
