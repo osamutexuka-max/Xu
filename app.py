@@ -49,6 +49,16 @@ PROVIDERS = [
         "ctx_chars": 100000,
     },
     {
+        # Tanpa daftar: 10.000 request/hari per IP, tanpa key
+        "name": "free-ai",
+        "base_url": "https://api.freekeyaiapi.com/v1",
+        "secret": "FREEAI_API_KEY",
+        "key_default": "free",
+        "model": "free-ai",
+        "max_tokens": 8192,
+        "ctx_chars": 60000,
+    },
+    {
         "name": "Inferway",
         "base_url": "https://api.inferway.ai/v1",
         "secret": "INFERWAY_API_KEY",
