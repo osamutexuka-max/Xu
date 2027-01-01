@@ -46,9 +46,11 @@ CSS = """
     font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   }
 
-  /* Sembunyikan chrome bawaan Streamlit */
+  /* Sembunyikan chrome bawaan Streamlit (header tetap ada agar tombol sidebar bisa dibuka) */
   #MainMenu, footer, .stDeployButton { visibility: hidden; display: none; }
-  header[data-testid="stHeader"] { visibility: hidden; }
+  header[data-testid="stHeader"] { background: transparent; }
+  [data-testid="stToolbar"] { visibility: hidden; }
+  [data-testid="stDecoration"] { display: none; }
 
   .block-container { padding-top: 1.2rem; padding-bottom: 3rem; max-width: 920px; }
 
