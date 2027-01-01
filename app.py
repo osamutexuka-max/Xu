@@ -203,6 +203,22 @@ def _delete_cb() -> None:
     _save()
 
 
+def _copy_box(text: str) -> None:
+    """Kotak salin: st.code punya tombol copy bawaan di pojok kanan atas."""
+    with st.expander("📋 Salin jawaban"):
+        st.code(text, language=None, wrap_lines=True)
+
+
+def _chat_markdown(c: dict) -> str:
+    lines = [f"# {c['title']}", ""]
+    for m in c["messages"]:
+        who = "Kamu" if m["role"] == "user" else "Model"
+        if m.get("via"):
+            who += f" ({m['via']})"
+        lines += [f"## {who}", "", m["content"], ""]
+    return "\n".join(lines)
+
+
 # ---------- Top bar ----------
 chat = _current()
 col_brand, col_hist = st.columns([4, 1], vertical_alignment="center")
