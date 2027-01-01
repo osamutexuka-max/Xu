@@ -438,7 +438,7 @@ if prompt and ACTIVE:
                         answer["cut"] = True
                         break
                     continue  # belum ada teks: apa pun errornya (kuota, key, server), coba provider berikutnya
-            if not answer["via"] and not answer["cut"]:
+            if not answer.get("via") and not answer.get("cut"):
                 answer["content"] = "⚠️ Semua provider gagal atau kuota habis.\n\n" + "\n".join(
                     f"- {x}" for x in errors
                 ) + "\n\nCoba lagi nanti. Kuota gratis reset pukul 00:00 UTC."
