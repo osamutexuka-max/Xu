@@ -85,6 +85,17 @@ PROVIDERS = [
         "max_tokens": 16384,
         "ctx_chars": 200000,
     },
+    {
+        # Tanpa daftar: relawan AI Horde, lambat dan antreannya bisa panjang.
+        # Dipakai paling akhir. max_tokens besar karena model ini sering "berpikir" dulu.
+        "name": "AI Horde",
+        "base_url": "https://oai.aihorde.net/v1",
+        "secret": "AIHORDE_API_KEY",
+        "key_default": "0000000000",
+        "model": "koboldcpp/Synchopate-Qwen4-35B-A3B-Abliterated-MaxQ-16GB",
+        "max_tokens": 4096,
+        "ctx_chars": 30000,
+    },
 ]
 QUOTA_CODES = {402, 429}
 SYSTEM_PROMPT = ""  # kosongkan jika tidak perlu instruksi khusus
