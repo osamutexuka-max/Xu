@@ -1,21 +1,26 @@
 """
-Uncensored Chat — tampilan sederhana tanpa menu pengaturan.
+Uncensored Chat — tampilan sederhana dengan riwayat chat tersimpan di browser.
 
-Urutan provider: Unlid dulu, lalu Inferway. Kalau kuota provider habis,
-otomatis pindah ke provider berikutnya.
+• Riwayat disimpan di localStorage browser masing-masing pengunjung,
+  jadi chat tidak hilang saat halaman di-refresh.
+• Urutan provider: Unlid dulu, lalu Inferway. Kalau kuota habis,
+  otomatis pindah ke provider berikutnya.
 
 API key diambil dari Streamlit Secrets (atau env var):
   UNLID_API_KEY, INFERWAY_API_KEY
 """
 
+import json
 import os
+import time
+import uuid
 
 import streamlit as st
 from openai import OpenAI
+from streamlit_local_storage import LocalStorage
 
 st.set_page_config(page_title="Uncensored Chat", page_icon="🔥", layout="centered")
 
-# Urutan cadangan: Unlid dulu, lalu Inferway
 PROVIDERS = [
     {
         "name": "Unlid",
@@ -32,6 +37,8 @@ PROVIDERS = [
 ]
 QUOTA_CODES = {402, 429}
 SYSTEM_PROMPT = ""  # kosongkan jika tidak perlu instruksi khusus
+STORE_KEY = "uncensored_chats_v1"
+MAX_CHATS = 30
 
 SUGGESTIONS = [
     ("🧠", "Jelaskan fisika kuantum dengan bahasa sederhana"),
@@ -49,9 +56,15 @@ CSS = """
   [data-testid="stSidebar"], [data-testid="collapsedControl"] { display: none !important; }
   header[data-testid="stHeader"] { background: transparent; }
 
-  .block-container { max-width: 760px; padding-top: 1.2rem; padding-bottom: 7rem; }
+  .block-container { max-width: 760px; padding-top: 1rem; padding-bottom: 7rem; }
 
-  .brand { font-weight: 700; font-size: 1.05rem; color: var(--ink); padding: .4rem 0 1.2rem; }
+  .topbar { display: flex; align-items: center; padding: .4rem 0 1rem; }
+  .brand { font-weight: 700; font-size: 1.05rem; color: var(--ink); }
+
+  div[data-testid="stPopover"] button {
+    border-radius: 999px !important; border: 1px solid var(--line) !important;
+    background: #fff !important; color: var(--ink) !important; font-weight: 600;
+  }
 
   .hero { text-align: center; padding: 3.5rem 0 1.6rem; }
   .hero h1 { font-size: 2rem; font-weight: 700; color: var(--ink); margin: 0 0 .5rem; letter-spacing: -.02em; }
@@ -62,7 +75,7 @@ CSS = """
     border-radius: 16px !important; border: 1px solid var(--line) !important;
     background: #fff !important; color: var(--ink) !important;
     padding: .9rem 1rem !important; font-weight: 500; font-size: .92rem;
-    min-height: 4.2rem; white-space: normal; line-height: 1.35;
+    min-height: 3rem; white-space: normal; line-height: 1.35;
     transition: background .15s, border-color .15s;
   }
   .stButton > button:hover { background: var(--soft) !important; border-color: #d4d4d4 !important; }
@@ -96,6 +109,7 @@ CSS = """
 st.markdown(CSS, unsafe_allow_html=True)
 
 
+# ---------- Kunci API ----------
 def _key_for(provider: dict) -> str:
     name = provider["secret"]
     try:
@@ -105,29 +119,117 @@ def _key_for(provider: dict) -> str:
     return (value or os.environ.get(name, "")).strip()
 
 
-# Provider yang punya key, urutannya tetap
-ACTIVE = [(p, _key_for(p)) for p in PROVIDERS]
-ACTIVE = [(p, k) for p, k in ACTIVE if k]
+ACTIVE = [(p, k) for p, k in ((p, _key_for(p)) for p in PROVIDERS) if k]
 
-st.session_state.setdefault("messages", [])
+
+# ---------- Penyimpanan riwayat (localStorage browser) ----------
+ls = LocalStorage(key="ls_init")
+
+
+def _new_chat() -> dict:
+    return {"id": uuid.uuid4().hex[:8], "title": "Chat baru", "messages": [], "updated": time.time()}
+
+
+if "chats" not in st.session_state:
+    raw = ls.getItem(STORE_KEY)
+    data = {}
+    if raw:
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else raw
+        except Exception:  # noqa: BLE001
+            data = {}
+    chats = [c for c in data.get("chats", []) if isinstance(c, dict) and "id" in c]
+    if not chats:
+        chats = [_new_chat()]
+    active = data.get("active")
+    if not any(c["id"] == active for c in chats):
+        active = chats[0]["id"]
+    st.session_state.chats = chats
+    st.session_state.active = active
+
 st.session_state.setdefault("pending", None)
 
 
+def _current() -> dict:
+    for c in st.session_state.chats:
+        if c["id"] == st.session_state.active:
+            return c
+    st.session_state.active = st.session_state.chats[0]["id"]
+    return st.session_state.chats[0]
+
+
+def _save() -> None:
+    payload = {
+        "active": st.session_state.active,
+        "chats": st.session_state.chats[:MAX_CHATS],
+    }
+    ls.setItem(STORE_KEY, json.dumps(payload, ensure_ascii=False), key="save_chats")
+
+
+# ---------- Callback ----------
 def _queue(text: str) -> None:
     st.session_state.pending = text
 
 
-st.markdown('<div class="brand">🔥 Uncensored Chat</div>', unsafe_allow_html=True)
+def _new_chat_cb() -> None:
+    # Chat kosong yang sudah ada dipakai ulang, supaya tidak menumpuk
+    empty = next((c for c in st.session_state.chats if not c["messages"]), None)
+    if empty:
+        st.session_state.active = empty["id"]
+    else:
+        chat = _new_chat()
+        st.session_state.chats.insert(0, chat)
+        st.session_state.active = chat["id"]
+    _save()
 
+
+def _open_cb(chat_id: str) -> None:
+    st.session_state.active = chat_id
+    _save()
+
+
+def _delete_cb() -> None:
+    chats = [c for c in st.session_state.chats if c["id"] != st.session_state.active]
+    if not chats:
+        chats = [_new_chat()]
+    st.session_state.chats = chats
+    st.session_state.active = chats[0]["id"]
+    _save()
+
+
+# ---------- Top bar ----------
+chat = _current()
+col_brand, col_hist = st.columns([4, 1], vertical_alignment="center")
+with col_brand:
+    st.markdown('<div class="topbar"><span class="brand">🔥 Uncensored Chat</span></div>',
+                unsafe_allow_html=True)
+with col_hist:
+    with st.popover("🕘 Riwayat", use_container_width=True):
+        st.button("➕ Chat baru", on_click=_new_chat_cb, use_container_width=True)
+        st.caption("Riwayat")
+        for c in st.session_state.chats:
+            marker = "● " if c["id"] == chat["id"] else ""
+            st.button(
+                f"{marker}{c['title']}",
+                key=f"open_{c['id']}",
+                on_click=_open_cb,
+                args=(c["id"],),
+                use_container_width=True,
+            )
+        if len(st.session_state.chats) > 1 or chat["messages"]:
+            st.button("🗑 Hapus chat ini", on_click=_delete_cb, use_container_width=True)
+
+# ---------- Input ----------
 typed = st.chat_input("Tanyakan apa saja…", disabled=not ACTIVE)
 prompt = st.session_state.pending or typed
 st.session_state.pending = None
 
-# Layar awal
-if not st.session_state.messages and not prompt:
+# ---------- Layar awal ----------
+if not chat["messages"] and not prompt:
     st.markdown(
         '<div class="hero"><h1>Apa yang ingin kamu tanyakan?</h1>'
-        "<p>Pilih salah satu topik, atau ketik pertanyaanmu di bawah.</p></div>",
+        "<p>Pilih salah satu topik, atau ketik pertanyaanmu di bawah. "
+        "Chat kamu tersimpan di browser ini.</p></div>",
         unsafe_allow_html=True,
     )
     if not ACTIVE:
@@ -137,8 +239,8 @@ if not st.session_state.messages and not prompt:
         cols[i % 2].button(f"{icon}  {text}", key=f"chip_{i}", on_click=_queue, args=(text,),
                            disabled=not ACTIVE)
 
-# Riwayat
-for msg in st.session_state.messages:
+# ---------- Riwayat chat aktif ----------
+for msg in chat["messages"]:
     avatar = "🧑" if msg["role"] == "user" else "🔥"
     with st.chat_message(msg["role"], avatar=avatar):
         st.markdown(msg["content"])
@@ -150,12 +252,16 @@ def _payload() -> list:
     msgs = []
     if SYSTEM_PROMPT.strip():
         msgs.append({"role": "system", "content": SYSTEM_PROMPT.strip()})
-    msgs += [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
+    msgs += [{"role": m["role"], "content": m["content"]} for m in chat["messages"]]
     return msgs
 
 
+# ---------- Kirim ke provider ----------
 if prompt and ACTIVE:
-    st.session_state.messages.append({"role": "user", "content": prompt})
+    if not chat["messages"]:
+        chat["title"] = prompt[:40] + ("…" if len(prompt) > 40 else "")
+    chat["messages"].append({"role": "user", "content": prompt})
+    chat["updated"] = time.time()
     with st.chat_message("user", avatar="🧑"):
         st.markdown(prompt)
 
@@ -172,9 +278,9 @@ if prompt and ACTIVE:
                     stream=True,
                 )
                 reply, used = "", provider["name"]
-                for chunk in stream:
-                    if chunk.choices and chunk.choices[0].delta.content:
-                        reply += chunk.choices[0].delta.content
+                for part in stream:
+                    if part.choices and part.choices[0].delta.content:
+                        reply += part.choices[0].delta.content
                         placeholder.markdown(reply + " ▌")
                 break  # sukses
             except Exception as e:  # noqa: BLE001
@@ -190,11 +296,13 @@ if prompt and ACTIVE:
         if used:
             st.caption(f"Dijawab oleh {used}")
 
-    st.session_state.messages.append({
+    chat["messages"].append({
         "role": "assistant",
         "content": reply or "_(balasan kosong)_",
         "via": used,
     })
+    chat["updated"] = time.time()
+    _save()
 
 st.markdown('<div class="footnote">Jawaban dari model AI bisa keliru. Cek ulang info penting.</div>',
             unsafe_allow_html=True)
