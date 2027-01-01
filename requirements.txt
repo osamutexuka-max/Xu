@@ -1,13 +1,2 @@
-streamlit
-google-genai
-duckduckgo-search
-fpdf2
-matplotlib
-gTTS
-SpeechRecognition
-PyPDF2
-python-docx
-openpyxl
-pandas
-Pillow
-requests
+streamlit>=1.40
+openai>=1.40
