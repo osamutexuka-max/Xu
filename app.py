@@ -30,10 +30,10 @@ PROVIDERS = [
         "max_tokens": 8192,
     },
     {
-        "name": "AbliteratedAI",
-        "base_url": "https://api.abliteratedai.io/v1",
-        "secret": "ABLITERATEDAI_API_KEY",
-        "model": "deepseek-v4.1-flash-abliterated",
+        "name": "Malibu",
+        "base_url": "https://api.malibu.tech/v1",
+        "secret": "MALIBU_API_KEY",
+        "model": "glm-5.3-flash-uncensored",
         "max_tokens": 8192,
     },
     {
