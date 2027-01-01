@@ -43,7 +43,10 @@ PROVIDERS = {
         "key_hint": "Daftar gratis di console.unlid.ai, tanpa kartu",
     },
 }
-DEFAULT_PROVIDER = "Inferway"
+DEFAULT_PROVIDER = "Unlid"
+# Urutan cadangan saat kuota provider habis (Unlid dulu, lalu Inferway)
+FALLBACK_ORDER = ["Unlid", "Inferway"]
+QUOTA_CODES = {402, 429}
 
 SUGGESTIONS = [
     ("🧠", "Jelaskan fisika kuantum dengan bahasa sederhana"),
@@ -171,6 +174,7 @@ for _name in PROVIDERS:
     st.session_state.setdefault(f"key_{_name}", _secret_key(_name))
     st.session_state.setdefault(f"model_{_name}", next(iter(PROVIDERS[_name]["models"])))
 st.session_state.setdefault("temperature", 0.7)
+st.session_state.setdefault("auto_switch", True)
 st.session_state.setdefault("system_prompt", "")
 st.session_state.setdefault("pending", None)
 
@@ -217,6 +221,8 @@ with col_settings:
             key=f"model_{provider}",
             format_func=lambda m: f"{m} ({cfg['models'][m]})",
         )
+        st.toggle("Ganti provider otomatis saat kuota habis", key="auto_switch",
+                  help="Urutan: Unlid → Inferway. Hanya provider yang sudah ada key-nya.")
         st.slider("Temperature", 0.0, 1.5, key="temperature", step=0.05)
         st.text_area(
             "System prompt (opsional)",
@@ -262,43 +268,85 @@ for msg in st.session_state.messages:
     avatar = "🧑" if msg["role"] == "user" else "🔥"
     with st.chat_message(msg["role"], avatar=avatar):
         st.markdown(msg["content"])
+        if msg.get("via"):
+            st.caption(f"Dijawab oleh {msg['via']}")
 
 # ---------- Kirim ke provider ----------
-if prompt:
-    if not has_key:
-        st.warning(f"Isi API key {provider} dulu di **⚙️ Pengaturan** (kanan atas).")
-        st.stop()
+def _payload() -> list:
+    msgs = []
+    if st.session_state.system_prompt.strip():
+        msgs.append({"role": "system", "content": st.session_state.system_prompt.strip()})
+    msgs += [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
+    return msgs
 
+
+def _open_stream(name: str):
+    """Buka stream ke provider `name`. Error kuota dilempar ke pemanggil."""
+    pcfg = PROVIDERS[name]
+    pkey = st.session_state.get(f"key_{name}", "").strip()
+    client = OpenAI(base_url=pcfg["base_url"], api_key=pkey)
+    return client.chat.completions.create(
+        model=st.session_state[f"model_{name}"],
+        messages=_payload(),
+        temperature=st.session_state.temperature,
+        stream=True,
+    )
+
+
+def _is_quota_error(exc: Exception) -> bool:
+    return getattr(exc, "status_code", None) in QUOTA_CODES
+
+
+if prompt:
     st.session_state.messages.append({"role": "user", "content": prompt})
     with st.chat_message("user", avatar="🧑"):
         st.markdown(prompt)
 
+    # Kandidat provider: provider aktif saja, atau seluruh urutan cadangan
+    if st.session_state.auto_switch:
+        candidates = list(FALLBACK_ORDER)  # selalu Unlid dulu, lalu Inferway
+    else:
+        candidates = [provider]
+    candidates = [p for p in candidates if st.session_state.get(f"key_{p}", "").strip()]
+
+    reply, used, notes = "", None, []
     with st.chat_message("assistant", avatar="🔥"):
+        if not candidates:
+            st.warning(f"Belum ada API key untuk {provider}. Isi dulu di **⚙️ Pengaturan**.")
+            st.stop()
+
         placeholder = st.empty()
-        reply = ""
-        try:
-            client = OpenAI(base_url=cfg["base_url"], api_key=api_key)
-            payload = []
-            if st.session_state.system_prompt.strip():
-                payload.append({"role": "system", "content": st.session_state.system_prompt.strip()})
-            payload += [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
+        for name in candidates:
+            try:
+                stream = _open_stream(name)
+                used = name
+                for chunk in stream:
+                    if chunk.choices and chunk.choices[0].delta.content:
+                        reply += chunk.choices[0].delta.content
+                        placeholder.markdown(reply + " ▌")
+                break  # sukses
+            except Exception as e:  # noqa: BLE001
+                if _is_quota_error(e) and st.session_state.auto_switch:
+                    notes.append(f"{name}: kuota habis, pindah ke provider berikutnya")
+                    reply = ""
+                    continue
+                reply = f"⚠️ Error ({name}): {e}"
+                used = name
+                break
+        else:
+            reply = "⚠️ Semua provider yang punya key sudah habis kuotanya. Coba lagi besok (reset 00:00 UTC)."
 
-            stream = client.chat.completions.create(
-                model=model,
-                messages=payload,
-                temperature=st.session_state.temperature,
-                stream=True,
-            )
-            for chunk in stream:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    reply += chunk.choices[0].delta.content
-                    placeholder.markdown(reply + " ▌")
-            placeholder.markdown(reply or "_(balasan kosong, coba kirim ulang)_")
-        except Exception as e:  # noqa: BLE001
-            reply = f"⚠️ Error ({provider}): {e}"
-            placeholder.error(reply)
+        placeholder.markdown(reply or "_(balasan kosong, coba kirim ulang)_")
+        if used and not reply.startswith("⚠️"):
+            st.caption(f"Dijawab oleh {used}")
+        for n in notes:
+            st.caption(f"ℹ️ {n}")
 
-    st.session_state.messages.append({"role": "assistant", "content": reply})
+    st.session_state.messages.append({
+        "role": "assistant",
+        "content": reply or "_(balasan kosong)_",
+        "via": used if reply and not reply.startswith("⚠️") else None,
+    })
 
 st.markdown(
     '<div class="footnote">Jawaban dari model AI bisa keliru. Cek ulang info penting.</div>',
