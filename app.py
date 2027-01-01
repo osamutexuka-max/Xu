@@ -1,12 +1,14 @@
 """
 DeepSeek Uncensored Chat — Streamlit app dengan tampilan gaya Arena.
 
-Terhubung ke Unlid API (OpenAI-compatible), model DeepSeek V4.1 Flash Abliterated.
+Mendukung beberapa provider OpenAI-compatible:
+  • Inferway  — akun gratis, 1,5 juta token/hari (Qwen4 35B-A3B Uncensored)
+  • Unlid     — gratis 15 request/hari (DeepSeek V4.1 Flash Abliterated)
 
 API key diambil dari (urutan prioritas):
-  1. kolom di menu Pengaturan (ikon ⚙️ di pojok kanan atas)
-  2. Streamlit Secrets  -> UNLID_API_KEY
-  3. env var            -> UNLID_API_KEY
+  1. kolom di menu Pengaturan (⚙️ kanan atas)
+  2. Streamlit Secrets  -> INFERWAY_API_KEY / UNLID_API_KEY
+  3. env var            -> INFERWAY_API_KEY / UNLID_API_KEY
 """
 
 import os
@@ -15,17 +17,34 @@ import streamlit as st
 from openai import OpenAI
 
 st.set_page_config(
-    page_title="DeepSeek Uncensored Chat",
+    page_title="Uncensored Chat",
     page_icon="🔥",
     layout="centered",
 )
 
-BASE_URL = "https://api.unlid.ai/v1"
-KEY_URL = "https://console.unlid.ai"
-MODELS = {
-    "deepseek-v4.1-flash-abliterated:free": "Gratis · 15 req/hari",
-    "deepseek-v4.1-flash-abliterated": "Berbayar · per token · context 1M",
+PROVIDERS = {
+    "Inferway": {
+        "base_url": "https://api.inferway.ai/v1",
+        "key_url": "https://inferway.ai/sign-up",
+        "secret": "INFERWAY_API_KEY",
+        "models": {
+            "qwen/qwen4-35b-a3b-uncensored": "gratis · 1,5 juta token/hari",
+        },
+        "key_hint": "Key dimulai dengan inferway_live_",
+    },
+    "Unlid": {
+        "base_url": "https://api.unlid.ai/v1",
+        "key_url": "https://console.unlid.ai",
+        "secret": "UNLID_API_KEY",
+        "models": {
+            "deepseek-v4.1-flash-abliterated:free": "gratis · 15 request/hari",
+            "deepseek-v4.1-flash-abliterated": "berbayar · per token · context 1M",
+        },
+        "key_hint": "Daftar gratis di console.unlid.ai, tanpa kartu",
+    },
 }
+DEFAULT_PROVIDER = "Inferway"
+
 SUGGESTIONS = [
     ("🧠", "Jelaskan fisika kuantum dengan bahasa sederhana"),
     ("💻", "Bikin script Python pencatat kegiatan harian"),
@@ -53,7 +72,7 @@ CSS = """
     padding-bottom: 7rem;
   }
 
-  /* Top bar: nama model + tombol pengaturan */
+  /* Top bar */
   .topbar {
     display: flex; align-items: center; justify-content: space-between;
     padding: .4rem 0 1.2rem;
@@ -111,7 +130,7 @@ CSS = """
   }
   [data-testid="stChatMessage"] [data-testid="stAvatarIcon"] { background: var(--soft); }
 
-  /* Composer di bawah, gaya Arena */
+  /* Composer di bawah */
   div[data-testid="stBottom"] > div { background: #fff; }
   div[data-testid="stChatInput"] {
     border: 1px solid #d9d9d9; border-radius: 22px;
@@ -137,17 +156,20 @@ st.markdown(CSS, unsafe_allow_html=True)
 
 
 # ---------- State ----------
-def _default_key() -> str:
+def _secret_key(provider: str) -> str:
+    name = PROVIDERS[provider]["secret"]
     try:
-        secret = st.secrets.get("UNLID_API_KEY", "")
+        value = st.secrets.get(name, "")
     except Exception:  # noqa: BLE001 - tidak ada secrets.toml saat lokal
-        secret = ""
-    return secret or os.environ.get("UNLID_API_KEY", "")
+        value = ""
+    return value or os.environ.get(name, "")
 
 
 st.session_state.setdefault("messages", [])
-st.session_state.setdefault("api_key_input", _default_key())
-st.session_state.setdefault("model", "deepseek-v4.1-flash-abliterated:free")
+st.session_state.setdefault("provider", DEFAULT_PROVIDER)
+for _name in PROVIDERS:
+    st.session_state.setdefault(f"key_{_name}", _secret_key(_name))
+    st.session_state.setdefault(f"model_{_name}", next(iter(PROVIDERS[_name]["models"])))
 st.session_state.setdefault("temperature", 0.7)
 st.session_state.setdefault("system_prompt", "")
 st.session_state.setdefault("pending", None)
@@ -162,7 +184,11 @@ def _clear() -> None:
 
 
 # ---------- Top bar ----------
-model_short = "DeepSeek V4.1 Flash · Abliterated"
+provider = st.session_state.provider
+cfg = PROVIDERS[provider]
+model = st.session_state[f"model_{provider}"]
+model_short = f"{provider} · {model.split('/')[-1].replace(':free', ' (gratis)')}"
+
 col_brand, col_settings = st.columns([4, 1], vertical_alignment="center")
 with col_brand:
     st.markdown(
@@ -172,19 +198,24 @@ with col_brand:
     )
 with col_settings:
     with st.popover("⚙️ Pengaturan", use_container_width=True):
+        st.selectbox("Provider", list(PROVIDERS), key="provider")
+        provider = st.session_state.provider
+        cfg = PROVIDERS[provider]
+
         st.text_input(
-            "API key Unlid",
-            key="api_key_input",
+            f"API key {provider}",
+            key=f"key_{provider}",
             type="password",
-            placeholder="ul-…",
-            help="Daftar gratis di console.unlid.ai → API Keys (tanpa kartu).",
+            placeholder="Tempel API key…",
+            help=cfg["key_hint"],
         )
-        st.link_button("Ambil API key gratis →", KEY_URL, use_container_width=True)
+        st.link_button(f"Ambil API key {provider} →", cfg["key_url"], use_container_width=True)
+
         st.selectbox(
             "Model",
-            list(MODELS),
-            key="model",
-            format_func=lambda m: f"{m} ({MODELS[m]})",
+            list(cfg["models"]),
+            key=f"model_{provider}",
+            format_func=lambda m: f"{m} ({cfg['models'][m]})",
         )
         st.slider("Temperature", 0.0, 1.5, key="temperature", step=0.05)
         st.text_area(
@@ -194,12 +225,16 @@ with col_settings:
             placeholder="Kosongkan kalau tidak perlu…",
         )
         st.caption(
-            "Free tier Unlid: 15 request/hari, reset 00:00 UTC, context 16K, "
-            "output maks 1024 token."
+            "Inferway: 1,5 juta token/hari gratis, reset 00:00 UTC. "
+            "Unlid: 15 request/hari gratis, reset 00:00 UTC."
         )
         st.button("🧹 Bersihkan percakapan", on_click=_clear, use_container_width=True)
 
-has_key = bool(st.session_state.api_key_input.strip())
+# Nilai aktif setelah widget pengaturan diperbarui
+provider = st.session_state.provider
+cfg = PROVIDERS[provider]
+api_key = st.session_state.get(f"key_{provider}", "").strip()
+has_key = bool(api_key)
 
 # ---------- Ambil prompt (dari input atau kartu saran) ----------
 typed = st.chat_input("Tanyakan apa saja…")
@@ -214,7 +249,10 @@ if not st.session_state.messages and not prompt:
         unsafe_allow_html=True,
     )
     if not has_key:
-        st.info("Belum ada API key. Buka **⚙️ Pengaturan** di kanan atas dan tempel key Unlid kamu.")
+        st.info(
+            f"Belum ada API key untuk **{provider}**. Buka **⚙️ Pengaturan** di kanan atas "
+            "dan tempel key-nya."
+        )
     cols = st.columns(2)
     for i, (icon, text) in enumerate(SUGGESTIONS):
         cols[i % 2].button(f"{icon}  {text}", key=f"chip_{i}", on_click=_queue, args=(text,))
@@ -225,11 +263,10 @@ for msg in st.session_state.messages:
     with st.chat_message(msg["role"], avatar=avatar):
         st.markdown(msg["content"])
 
-# ---------- Kirim ke Unlid ----------
+# ---------- Kirim ke provider ----------
 if prompt:
-    api_key = st.session_state.api_key_input.strip()
-    if not api_key:
-        st.warning("Isi API key Unlid dulu di **⚙️ Pengaturan** (kanan atas).")
+    if not has_key:
+        st.warning(f"Isi API key {provider} dulu di **⚙️ Pengaturan** (kanan atas).")
         st.stop()
 
     st.session_state.messages.append({"role": "user", "content": prompt})
@@ -240,14 +277,14 @@ if prompt:
         placeholder = st.empty()
         reply = ""
         try:
-            client = OpenAI(base_url=BASE_URL, api_key=api_key)
+            client = OpenAI(base_url=cfg["base_url"], api_key=api_key)
             payload = []
             if st.session_state.system_prompt.strip():
                 payload.append({"role": "system", "content": st.session_state.system_prompt.strip()})
             payload += [{"role": m["role"], "content": m["content"]} for m in st.session_state.messages]
 
             stream = client.chat.completions.create(
-                model=st.session_state.model,
+                model=model,
                 messages=payload,
                 temperature=st.session_state.temperature,
                 stream=True,
@@ -258,7 +295,7 @@ if prompt:
                     placeholder.markdown(reply + " ▌")
             placeholder.markdown(reply or "_(balasan kosong, coba kirim ulang)_")
         except Exception as e:  # noqa: BLE001
-            reply = f"⚠️ Error: {e}"
+            reply = f"⚠️ Error ({provider}): {e}"
             placeholder.error(reply)
 
     st.session_state.messages.append({"role": "assistant", "content": reply})
