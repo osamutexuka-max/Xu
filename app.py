@@ -397,11 +397,14 @@ if prompt and ACTIVE:
             placeholder = st.empty()
             finish, saw_reasoning = None, False
             last_save = 0.0
+            errors = []
             for provider, key in ACTIVE:
                 answer["content"], answer["via"] = "", None
                 finish, saw_reasoning = None, False
                 try:
-                    client = OpenAI(base_url=provider["base_url"], api_key=key)
+                    # max_retries=0: langsung pindah ke provider berikutnya, tanpa retry bawaan SDK
+                    client = OpenAI(base_url=provider["base_url"], api_key=key,
+                                    max_retries=0, timeout=60.0)
                     stream = client.chat.completions.create(
                         model=provider["model"],
                         messages=_payload(),
@@ -428,17 +431,17 @@ if prompt and ACTIVE:
                     answer["via"] = provider["name"]
                     break  # sukses
                 except Exception as e:  # noqa: BLE001
-                    if getattr(e, "status_code", None) in QUOTA_CODES and not answer["content"]:
-                        continue  # kuota habis: coba provider berikutnya
+                    errors.append(f"{provider['name']}: {str(e)[:160]}")
                     if answer["content"]:
-                        # Teks yang sudah tampil tetap disimpan, ditandai terputus
+                        # Sudah ada teks: disimpan dan ditandai terputus (tidak diganti provider lain)
                         answer["via"] = provider["name"]
                         answer["cut"] = True
-                    else:
-                        answer["content"] = f"⚠️ Error ({provider['name']}): {e}"
-                    break
-            else:
-                answer["content"] = "⚠️ Kuota semua provider sudah habis. Coba lagi setelah reset pukul 00:00 UTC."
+                        break
+                    continue  # belum ada teks: apa pun errornya (kuota, key, server), coba provider berikutnya
+            if not answer["via"] and not answer["cut"]:
+                answer["content"] = "⚠️ Semua provider gagal atau kuota habis.\n\n" + "\n".join(
+                    f"- {x}" for x in errors
+                ) + "\n\nCoba lagi nanti. Kuota gratis reset pukul 00:00 UTC."
 
             if finish == "length":
                 answer["notes"].append(
