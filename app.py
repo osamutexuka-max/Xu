@@ -27,14 +27,16 @@ PROVIDERS = [
         "base_url": "https://api.unlid.ai/v1",
         "secret": "UNLID_API_KEY",
         "model": "deepseek-v4.1-flash-abliterated:free",
-        "max_tokens": 8192,
+        "max_tokens": 4096,  # konteks gratis hanya 16.384 token
+        "ctx_chars": 20000,  # batas riwayat yang dikirim (kira-kira 8 ribu token)
     },
     {
         "name": "Malibu",
         "base_url": "https://api.malibu.tech/v1",
         "secret": "MALIBU_API_KEY",
         "model": "glm-5.3-flash-uncensored",
-        "max_tokens": 8192,
+        "max_tokens": 2048,  # node komunitas lambat; batas streaming 180 detik
+        "ctx_chars": 60000,
     },
     {
         "name": "Inferway",
@@ -42,6 +44,7 @@ PROVIDERS = [
         "secret": "INFERWAY_API_KEY",
         "model": "qwen/qwen4-35b-a3b-uncensored",
         "max_tokens": 16384,
+        "ctx_chars": 200000,
     },
 ]
 QUOTA_CODES = {402, 429}
@@ -366,16 +369,22 @@ for idx, msg in enumerate(chat["messages"]):
             _render_meta(msg, idx, is_last=(idx == len(chat["messages"]) - 1))
 
 
-def _payload() -> list:
-    msgs = []
-    if SYSTEM_PROMPT.strip():
-        msgs.append({"role": "system", "content": SYSTEM_PROMPT.strip()})
-    msgs += [
-        {"role": m["role"], "content": m["content"]}
-        for m in chat["messages"]
-        if m["content"] and not m["content"].startswith("⚠️")
+def _payload(max_chars: int) -> list:
+    """Riwayat terbaru yang muat dalam batas karakter provider. Pesan terakhir selalu ikut."""
+    msgs = [
+        m for m in chat["messages"]
+        if m["content"] and not m["content"].startswith("⚠️") and not _is_cut(m)
     ]
-    return msgs
+    picked, total = [], 0
+    for m in reversed(msgs):
+        total += len(m["content"])
+        if picked and total > max_chars:
+            break
+        picked.append({"role": m["role"], "content": m["content"]})
+    picked.reverse()
+    if SYSTEM_PROMPT.strip():
+        picked.insert(0, {"role": "system", "content": SYSTEM_PROMPT.strip()})
+    return picked
 
 
 # ---------- Kirim ke provider ----------
@@ -407,7 +416,7 @@ if prompt and ACTIVE:
                                     max_retries=0, timeout=60.0)
                     stream = client.chat.completions.create(
                         model=provider["model"],
-                        messages=_payload(),
+                        messages=_payload(provider["ctx_chars"]),
                         temperature=0.7,
                         max_tokens=provider["max_tokens"],
                         stream=True,
