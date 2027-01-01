@@ -23,6 +23,15 @@ st.set_page_config(page_title="Uncensored Chat", page_icon="🔥", layout="cente
 
 PROVIDERS = [
     {
+        # Free tier verifikasi email: 10 request/menit per akun, konteks 256K
+        "name": "UncensoredLabs",
+        "base_url": "https://uncensoredlabs.dev/v1",
+        "secret": "UNCENSOREDLABS_API_KEY",
+        "model": "qwen4-35b-a3b-abliterated:free",
+        "max_tokens": 8192,
+        "ctx_chars": 150000,
+    },
+    {
         "name": "Unlid",
         "base_url": "https://api.unlid.ai/v1",
         "secret": "UNLID_API_KEY",
