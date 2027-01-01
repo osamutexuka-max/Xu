@@ -1,482 +1,378 @@
+"""
+🔥 DeepSeek V4.1 Flash — Uncensored Chat (Streamlit)
+
+Chat web dark-theme yang terhubung ke Unlid API:
+model `deepseek-v4.1-flash-abliterated` (DeepSeek V4.1 Flash dengan refusal
+dihapus lewat *abliteration* — di weights-nya, bukan lewat jailbreak prompt).
+
+Siap deploy:
+  1. Push repo ini ke GitHub.
+  2. share.streamlit.io → New app → pilih repo + `app.py`.
+  3. Secrets isi: UNLID_API_KEY = "ul-..."
+
+API key TIDAK pernah di-hardcode: dari input sidebar atau env var UNLID_API_KEY.
+"""
+
+import os
+from html import escape
+
 import streamlit as st
-import os, re, io, traceback, tempfile, random, urllib.parse
-import requests
+from openai import OpenAI
 
-st.set_page_config(page_title="Osamu Agent", page_icon="⚡", layout="wide", initial_sidebar_state="expanded")
+st.set_page_config(
+    page_title="DeepSeek Uncensored Chat",
+    page_icon="🔥",
+    layout="centered",
+    initial_sidebar_state="expanded",
+)
 
-for k, v in [("messages", None), ("tasks", []), ("last_report", ""), ("last_plot", None), ("last_image", None), ("last_audio", None), ("uploaded_text", ""), ("uploaded_image_bytes", None), ("uploaded_image_mime", None), ("uploaded_name", ""), ("logged_in", False), ("dark", False), ("show_upload", False), ("battle", None)]:
-    if k not in st.session_state:
-        if k == "messages":
-            st.session_state[k] = [{"role":"assistant","content":"Halo! Mau dibantu apa? Saya Osamu Agent."}]
-        else:
-            st.session_state[k] = v
+UNLID_BASE_URL = "https://api.unlid.ai/v1"
+FREE_MODEL = "deepseek-v4.1-flash-abliterated:free"
+PAID_MODEL = "deepseek-v4.1-flash-abliterated"
+KEY_URL = "https://console.unlid.ai"
 
-dark_mode = st.session_state.get("dark", False)
-if dark_mode:
-    st.markdown("""
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    * { font-family: 'Inter', sans-serif; }
-    .stApp { background-color: #0e1117; color: white; }
-    .stMarkdown, .stText, p, h1, h2, h3 { color: white !important; }
-    section[data-testid="stSidebar"] { background: #111827; border-right: 1px solid #374151; }
-    .welcome-title { text-align:center; font-size:36px; font-weight:700; margin-top:40px; }
-    .welcome-sub { text-align:center; color:#9ca3af; margin-bottom:24px; }
-    .steps-box { background:#1f2937; border:1px solid #374151; border-radius:12px; padding:12px 16px; margin:8px 0; font-size:14px; }
-    .stButton button { border-radius:999px; font-weight:500; }
-    button[kind="primary"] { background:#ffffff !important; color:#000000 !important; }
-    footer {visibility:hidden;} #MainMenu {visibility:hidden;}
-    </style>
-    """, unsafe_allow_html=True)
-else:
-    st.markdown("""
-    <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    * { font-family: 'Inter', sans-serif; }
-    .stApp { background-color: #ffffff; }
-    section[data-testid="stSidebar"] { background: #f9fafb; border-right: 1px solid #e5e7eb; }
-    .welcome-title { text-align:center; font-size:36px; font-weight:700; margin-top:40px; color:#111827; }
-    .welcome-sub { text-align:center; color:#6b7280; margin-bottom:24px; }
-    .steps-box { background:#f9fafb; border:1px solid #e5e7eb; border-radius:12px; padding:12px 16px; margin:8px 0; font-size:14px; color:#374151; }
-    .stButton button { border-radius:999px; font-weight:500; }
-    button[kind="primary"] { background:#000000 !important; color:white !important; }
-    div[data-testid="stChatInput"] textarea { border-radius:24px; border:1px solid #e5e7eb; }
-    footer {visibility:hidden;} #MainMenu {visibility:hidden;}
-    header[data-testid="stHeader"] {background:transparent;}
-    </style>
-    """, unsafe_allow_html=True)
+SUGGESTIONS = [
+    ("🧠", "Jelaskan fisika kuantum dengan bahasa sederhana"),
+    ("💻", "Bikin script Python pencatat kegiatan harian"),
+    ("✍️", "Tulis pembuka cerita noir yang puitis"),
+    ("🔍", "Bandingkan SQLite vs PostgreSQL buat app kecil"),
+]
 
-api_key = None
-app_password = None
-try:
-    api_key = st.secrets["GEMINI_API_KEY"]
-except:
-    pass
-try:
-    app_password = st.secrets["APP_PASSWORD"]
-except:
-    pass
+CSS = """
+<style>
+  body, .stApp {
+    background: #0b0f1a;
+    color: #e6edf3;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
 
-if app_password and not st.session_state.get("logged_in"):
-    st.warning("🔒 Aplikasi terkunci. Masukkan password.")
-    pwd = st.text_input("Password", type="password")
-    if st.button("Masuk"):
-        if pwd == app_password:
-            st.session_state.logged_in = True
-            st.rerun()
-        else:
-            st.error("Password salah!")
-    st.stop()
+  /* Sembunyikan chrome bawaan Streamlit */
+  #MainMenu, footer, .stDeployButton { visibility: hidden; display: none; }
+  header[data-testid="stHeader"] { visibility: hidden; }
 
-model_choice = "Hemat (Cepat)"
+  .block-container { padding-top: 1.2rem; padding-bottom: 3rem; max-width: 920px; }
 
+  /* Header */
+  .app-header {
+    background: linear-gradient(135deg, #1b2340 0%, #241b3a 55%, #3a1d3f 100%);
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 20px;
+    padding: 1.4rem 1.6rem;
+    margin-bottom: .9rem;
+  }
+  .app-header h1 { font-size: 1.9rem; margin: 0; letter-spacing: -.02em; line-height: 1.2; }
+  .app-header p { color: #9aa7bd; margin: .4rem 0 0; font-size: .92rem; }
+  .grad {
+    background: linear-gradient(90deg, #8b5cf6, #ec4899, #f97316);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+
+  /* Pill status */
+  .pill {
+    display: inline-flex; align-items: center; gap: .4rem;
+    font-size: .8rem; padding: .32rem .75rem; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.04);
+    margin: 0 0 .9rem;
+  }
+  .pill.ok { color: #7ee2a8; border-color: rgba(52,211,153,.35); }
+  .pill.warn { color: #fbbf24; border-color: rgba(251,191,36,.35); }
+
+  /* Hero */
+  .hero { text-align: center; padding: 2.4rem 1rem 1.1rem; }
+  .hero .big { font-size: 2.6rem; }
+  .hero h2 { font-size: 1.5rem; margin: .45rem 0; }
+  .hero p { color: #9aa7bd; max-width: 560px; margin: 0 auto; }
+
+  /* Tombol (chip & aksi) */
+  .stButton > button {
+    width: 100%;
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,.1);
+    background: rgba(255,255,255,.05);
+    color: #e6edf3;
+    padding: .7rem .8rem;
+    font-weight: 600;
+  }
+  .stButton > button:hover {
+    border-color: #8b5cf6;
+    background: rgba(139,92,246,.15);
+    color: #fff;
+  }
+
+  /* Bubble chat */
+  .msg-row { display: flex; gap: .7rem; margin: .8rem 0; align-items: flex-start; }
+  .msg-row.user { flex-direction: row-reverse; }
+  .avatar {
+    flex: 0 0 auto; width: 2.2rem; height: 2.2rem; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; font-size: 1.1rem;
+    background: rgba(139,92,246,.18); border: 1px solid rgba(139,92,246,.4);
+  }
+  .bubble {
+    max-width: 84%; padding: .75rem .95rem; border-radius: 16px;
+    line-height: 1.55; font-size: .95rem;
+  }
+  .msg-row.assistant .bubble {
+    background: #161b22; border: 1px solid rgba(255,255,255,.08);
+    border-top-left-radius: 4px;
+  }
+  .msg-row.user .bubble {
+    background: linear-gradient(135deg, #6d28d9, #8b5cf6);
+    border-top-right-radius: 4px; color: #fff;
+  }
+  .bubble .stMarkdownContainer p { margin: 0 0 .5rem; }
+  .bubble .stMarkdownContainer p:last-child { margin-bottom: 0; }
+  .bubble pre { background: #0d1117 !important; border-radius: 10px; }
+  .bubble code { font-size: .85rem; }
+
+  /* Indikator mengetik */
+  .typing { display: inline-flex; gap: .3rem; padding: .2rem 0; }
+  .typing span {
+    width: .45rem; height: .45rem; border-radius: 50%; background: #8b5cf6;
+    animation: blink 1.2s infinite;
+  }
+  .typing span:nth-child(2) { animation-delay: .2s; }
+  .typing span:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink {
+    0%, 80%, 100% { opacity: .25; transform: translateY(0); }
+    40% { opacity: 1; transform: translateY(-3px); }
+  }
+
+  /* Input chat */
+  div[data-testid="stChatInput"] {
+    border: 1px solid rgba(255,255,255,.12);
+    border-radius: 14px;
+    background: #111624;
+  }
+  div[data-testid="stChatInput"]:focus-within {
+    border-color: #8b5cf6;
+    box-shadow: 0 0 0 3px rgba(139,92,246,.15);
+  }
+
+  /* Kartu catatan di sidebar */
+  .note-card {
+    background: rgba(139,92,246,.08);
+    border: 1px solid rgba(139,92,246,.25);
+    border-radius: 12px;
+    padding: .8rem .9rem;
+    font-size: .8rem;
+    color: #c7d0e0;
+    line-height: 1.5;
+  }
+
+  /* Kotak error */
+  .err {
+    background: rgba(248,113,113,.1);
+    border: 1px solid rgba(248,113,113,.35);
+    color: #fca5a5;
+    border-radius: 12px;
+    padding: .7rem .9rem;
+    margin: .8rem 0;
+  }
+
+  @media (max-width: 640px) {
+    .bubble { max-width: 92%; }
+    .app-header h1 { font-size: 1.5rem; }
+  }
+</style>
+"""
+
+st.markdown(CSS, unsafe_allow_html=True)
+
+
+def bubble_html(role: str, content: str) -> str:
+    """Bungkus pesan jadi bubble chat (user = teks polos, assistant = markdown)."""
+    if role == "user":
+        avatar, side, body = "🧑", "user", escape(content).replace("\n", "<br>")
+    else:
+        avatar, side, body = "🔥", "assistant", content
+    return (
+        f'<div class="msg-row {side}">'
+        f'<div class="avatar">{avatar}</div>'
+        f'<div class="bubble">{body}</div>'
+        f"</div>"
+    )
+
+
+TYPING_HTML = '<div class="typing"><span></span><span></span><span></span></div>'
+
+# ================= Sidebar =================
 with st.sidebar:
-    st.markdown("## ⚡ Osamu Agent")
-    st.caption("Manus-style Agent")
-    if st.button("＋ New Task", type="primary", use_container_width=True):
-        st.session_state.messages = [{"role":"assistant","content":"Halo! Mau dibantu apa? Saya Osamu Agent."}]
-        st.session_state.last_report = ""
-        st.session_state.last_plot = None
-        st.session_state.last_image = None
-        st.session_state.last_audio = None
-        st.session_state.battle = None
-        st.session_state.uploaded_text = ""
-        st.session_state.uploaded_image_bytes = None
-        st.rerun()
-    st.markdown("---")
-    st.caption("RECENT TASKS")
-    if st.session_state.tasks:
-        for i, t in enumerate(reversed(st.session_state.tasks[-10:])):
-            st.button(t[:32] + "..." if len(t) > 32 else t, key=f"task_{i}", use_container_width=True)
+    st.markdown("#### ⚙️ Pengaturan", unsafe_allow_html=True)
+
+    env_key = os.environ.get("UNLID_API_KEY", "")
+    api_key = st.text_input(
+        "🔑 API Key Unlid",
+        value=st.session_state.get("api_key", env_key),
+        type="password",
+        placeholder="ul-…",
+    )
+    st.session_state.api_key = api_key
+    st.link_button("Ambil API key gratis →", KEY_URL, use_container_width=True)
+
+    options = [FREE_MODEL, PAID_MODEL, "__custom__"]
+    current = st.session_state.get("model", FREE_MODEL)
+    sel = current if current in options else "__custom__"
+    choice = st.selectbox(
+        "Model",
+        options,
+        index=options.index(sel),
+        format_func=lambda x: "✏️ Model kustom…" if x == "__custom__" else x,
+    )
+    if choice == "__custom__":
+        model = st.text_input(
+            "Model ID kustom",
+            value=current if current not in options else FREE_MODEL,
+        )
     else:
-        st.caption("Belum ada tugas")
-    st.markdown("---")
-    st.caption("SETTINGS")
-    if not api_key:
-        api_key = st.text_input("Gemini API Key", type="password")
-    else:
-        st.success("✅ API Key Otomatis Aktif!")
-    model_choice = st.radio("Model AI", ["Hemat (Cepat)", "Pintar (Teliti)", "⚔️ Arena Battle"])
-    dark = st.checkbox("🌙 Mode Gelap", value=dark_mode)
-    if dark != dark_mode:
-        st.session_state.dark = dark
+        model = choice
+    st.session_state.model = model
+
+    temperature = st.slider(
+        "🌡️ Temperature",
+        min_value=0.0,
+        max_value=1.5,
+        value=float(st.session_state.get("temperature", 0.7)),
+        step=0.05,
+    )
+    st.session_state.temperature = temperature
+
+    system_prompt = st.text_area(
+        "📝 System prompt (opsional)",
+        value=st.session_state.get("system_prompt", ""),
+        height=110,
+        placeholder="Kosongkan kalau tidak perlu…",
+    )
+    st.session_state.system_prompt = system_prompt
+
+    st.markdown(
+        """
+        <div class="note-card">
+        <b>📊 Free tier Unlid</b><br>
+        • 15 request/hari · reset 00:00 UTC<br>
+        • Context 16K · output maks 1024 token<br>
+        • Web search nonaktif<br><br>
+        💡 Top-up <b>$5 sekali</b> (bukan langganan) → kuota naik <b>50/hari</b>.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.divider()
+    if st.button("🧹 Bersihkan percakapan", use_container_width=True):
+        st.session_state.messages = []
         st.rerun()
-    if st.button("🧹 Bersihkan Chat", use_container_width=True):
-        st.session_state.messages = [{"role":"assistant","content":"Halo! Mau dibantu apa? Saya Osamu Agent."}]
-        st.session_state.last_report = ""
-        st.session_state.last_plot = None
-        st.session_state.last_image = None
-        st.session_state.battle = None
-        st.rerun()
 
-battle_mode = (model_choice == "⚔️ Arena Battle")
-model_name = "gemini-3.5-flash-lite" if model_choice.startswith("Hemat") else "gemini-3.5-flash"
+    st.caption(
+        "🔒 API key hanya disimpan di session browser ini. "
+        "Di Streamlit Cloud, pakai Secrets `UNLID_API_KEY`."
+    )
 
-col_t, col_d, col_x = st.columns([6, 1, 1])
-with col_t:
-    st.markdown("### Osamu Agent")
-with col_d:
-    if st.button("🌙" if not dark_mode else "☀️", key="darkbtn"):
-        st.session_state.dark = not dark_mode
-        st.rerun()
-with col_x:
-    if st.button("🗑️", key="trashbtn"):
-        st.session_state.messages = [{"role":"assistant","content":"Halo! Mau dibantu apa? Saya Osamu Agent."}]
-        st.session_state.last_report = ""
-        st.session_state.last_plot = None
-        st.session_state.last_image = None
-        st.session_state.battle = None
-        st.rerun()
+# ================= Main =================
+st.markdown(
+    """
+    <div class="app-header">
+      <h1>🔥 DeepSeek <span class="grad">Uncensored</span> Chat</h1>
+      <p>DeepSeek V4.1 Flash <b>Abliterated</b> — refusal dibuang dari weights-nya,
+      bukan sekadar di-prompt. Gratis, privat, tanpa sensor.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
-if len(st.session_state.messages) <= 1:
-    st.markdown('<div class="welcome-title">What can I help with?</div>', unsafe_allow_html=True)
-    st.markdown('<div class="welcome-sub">Saya bisa mencari info, membuat grafik, gambar, membaca file, dan menjalankan Python.</div>', unsafe_allow_html=True)
-    c1, c2, c3, c4 = st.columns(4)
-    with c1:
-        if st.button("🔍 Cari Info", use_container_width=True):
-            st.session_state.pending_prompt = "cari berita AI hari ini"
+has_key = bool(st.session_state.get("api_key"))
+pill = (
+    '<div class="pill ok">✅ API key terpasang — siap chat</div>'
+    if has_key
+    else '<div class="pill warn">⚠️ Belum ada API key — isi di sidebar kiri</div>'
+)
+st.markdown(pill, unsafe_allow_html=True)
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+if "send_queue" not in st.session_state:
+    st.session_state.send_queue = None
+
+# Hero + saran topik
+if not st.session_state.messages:
+    st.markdown(
+        """
+        <div class="hero">
+          <div class="big">💬</div>
+          <h2>Mau ngobrol soal apa hari ini?</h2>
+          <p>Tulis pesan di bawah, atau pilih salah satu topik cepat.
+          Semua balasan datang dari model yang refusal-nya sudah dihapus.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    cols = st.columns(2)
+    for i, (icon, text) in enumerate(SUGGESTIONS):
+        if cols[i % 2].button(f"{icon} {text}", key=f"chip_{i}", use_container_width=True):
+            st.session_state.send_queue = text
             st.rerun()
-    with c2:
-        if st.button("📊 Grafik", use_container_width=True):
-            st.session_state.pending_prompt = "buatkan grafik batang tingkat adopsi AI di 5 industri"
-            st.rerun()
-    with c3:
-        if st.button("🎨 Gambar", use_container_width=True):
-            st.session_state.pending_prompt = "buatkan gambar kucing astronot di bulan"
-            st.rerun()
-    with c4:
-        if st.button("📄 File", use_container_width=True):
-            st.session_state.show_upload = not st.session_state.get("show_upload", False)
-            st.rerun()
 
-if st.button("📎 Upload File"):
-    st.session_state.show_upload = not st.session_state.get("show_upload", False)
-    st.rerun()
-
-def panggil_gemini(client, model, contents):
-    try:
-        return client.models.generate_content(model=model, contents=contents)
-    except Exception as e:
-        if model != "gemini-3.5-flash-lite" and ("404" in str(e) or "NOT_FOUND" in str(e)):
-            return client.models.generate_content(model="gemini-3.5-flash-lite", contents=contents)
-        raise e
-
-def cari_web(q):
-    hasil = ""
-    try:
-        from ddgs import DDGS
-        with DDGS() as ddgs:
-            for r in ddgs.news(q, max_results=5, timelimit="m"):
-                hasil += f"- {r.get('title','')} | {r.get('url','')}\n"
-    except: pass
-    if not hasil:
-        try:
-            from ddgs import DDGS
-            with DDGS() as ddgs:
-                for r in ddgs.text(q, max_results=5):
-                    hasil += f"- {r.get('title','')} | {r.get('href','')}\n"
-        except Exception as e:
-            hasil = f"Search gagal: {e}"
-    return hasil
-
-def extract_code(text):
-    m = re.search(r"`{3}python(.*?)`{3}", text, re.S)
-    return m.group(1).strip() if m else None
-
-def run_python(code):
-    output = ""; plot_bytes = None; plot_path = "/tmp/plot.png"
-    if os.path.exists(plot_path): os.remove(plot_path)
-    try:
-        old = os.getcwd(); os.chdir("/tmp")
-        buf = io.StringIO()
-        import contextlib, matplotlib
-        matplotlib.use("Agg")
-        import matplotlib.pyplot as plt
-        plt.close("all")
-        with contextlib.redirect_stdout(buf):
-            exec(code, {})
-        output = buf.getvalue()
-        if not os.path.exists(plot_path):
-            plt.savefig(plot_path, bbox_inches="tight")
-        os.chdir(old)
-        if os.path.exists(plot_path):
-            with open(plot_path, "rb") as f: plot_bytes = f.read()
-        plt.close("all")
-    except Exception:
-        output = traceback.format_exc()
-    return output, plot_bytes
-
-def buat_pdf_bytes(text):
-    from fpdf import FPDF
-    pdf = FPDF(); pdf.add_page(); pdf.set_font("Arial", size=11)
-    clean = text.encode('latin-1', 'ignore').decode('latin-1')
-    pdf.multi_cell(0, 8, clean)
-    return bytes(pdf.output())
-
-def buat_docx_bytes(text):
-    import docx
-    doc = docx.Document()
-    doc.add_heading('Osamu Agent - Jawaban', 0)
-    for line in text.split('\n'):
-        s = line.strip()
-        if not s: continue
-        if s.startswith('# '): doc.add_heading(s[2:], 1)
-        elif s.startswith('## '): doc.add_heading(s[3:], 2)
-        elif s.startswith('- ') or s.startswith('* '): doc.add_paragraph(s[2:], style='List Bullet')
-        else: doc.add_paragraph(s)
-    buf = io.BytesIO(); doc.save(buf); buf.seek(0)
-    return buf.read()
-
-def buat_excel_bytes(text):
-    from openpyxl import Workbook
-    wb = Workbook(); ws = wb.active; ws.title = "Jawaban"
-    rows = []
-    for line in text.split('\n'):
-        if '|' in line:
-            cells = [c.strip() for c in line.strip().strip('|').split('|')]
-            if all(set(c) <= set('-: ') for c in cells): continue
-            rows.append(cells)
-    if rows:
-        for r in rows: ws.append(r)
-    else:
-        ws.append(["Isi Jawaban"])
-        for line in text.split('\n'): ws.append([line])
-    for col in ws.columns:
-        ws.column_dimensions[col[0].column_letter].width = 30
-    buf = io.BytesIO(); wb.save(buf); buf.seek(0)
-    return buf.read()
-
-def text_to_speech(text):
-    try:
-        from gtts import gTTS
-        clean = re.sub(r'[*#`_>\-]', '', text)[:900]
-        tts = gTTS(text=clean, lang='id', slow=False)
-        buf = io.BytesIO(); tts.write_to_fp(buf); buf.seek(0)
-        return buf.read()
-    except Exception as e:
-        st.error(f"Suara gagal: {e}"); return None
-
-def baca_file(uploaded):
-    name = uploaded.name.lower()
-    uploaded.seek(0)
-    data = uploaded.read()
-    text = ""; img_bytes = None; mime = None
-    try:
-        if name.endswith((".png",".jpg",".jpeg")):
-            img_bytes = data
-            mime = "image/png" if name.endswith(".png") else "image/jpeg"
-            text = "[Foto terupload, akan dianalisis visual]"
-        elif name.endswith((".txt",".csv")):
-            text = data.decode("utf-8", errors="ignore")[:8000]
-        elif name.endswith(".pdf"):
-            from PyPDF2 import PdfReader
-            reader = PdfReader(io.BytesIO(data))
-            for p in reader.pages[:10]:
-                text += (p.extract_text() or "") + "\n"
-            text = text[:8000]
-        elif name.endswith(".docx"):
-            import docx
-            doc = docx.Document(io.BytesIO(data))
-            text = "\n".join([p.text for p in doc.paragraphs])[:8000]
-        elif name.endswith(".xlsx"):
-            import pandas as pd
-            df = pd.read_excel(io.BytesIO(data), nrows=50)
-            text = df.to_string()[:8000]
-    except Exception as e:
-        text = f"Gagal baca file: {e}"
-    return text, img_bytes, mime
-
-def is_minta_gambar(p):
-    p = p.lower()
-    return any(k in p for k in ["buatkan gambar","buat gambar","generate gambar","gambar","lukis","ilustrasi","gambarkan","draw","image of"])
-
-def buat_gambar(prompt_text):
-    subject = prompt_text
-    for k in ["buatkan gambar","buat gambar","generate gambar","tolong buatkan","tolong buat","gambar","lukis","ilustrasi","gambarkan"]:
-        subject = re.sub(k, "", subject, flags=re.I)
-    subject = subject.strip() or prompt_text
-    q = urllib.parse.quote(subject)
-    url = f"https://image.pollinations.ai/prompt/{q}?width=1024&height=1024&seed={random.randint(1,99999)}&nologo=true"
-    r = requests.get(url, timeout=60)
-    r.raise_for_status()
-    return r.content
-
-if st.session_state.get("show_upload"):
-    with st.expander("📎 Upload File (PDF, Word, Excel, TXT, Foto)", expanded=True):
-        up = st.file_uploader("Pilih file dari HP", type=["pdf","txt","docx","xlsx","csv","png","jpg","jpeg"], key="uploader")
-        if up:
-            t, ib, mime = baca_file(up)
-            st.session_state.uploaded_text = t
-            st.session_state.uploaded_image_bytes = ib
-            st.session_state.uploaded_image_mime = mime
-            st.session_state.uploaded_name = up.name
-            st.success(f"✅ File terbaca: {up.name}")
-            if ib: st.image(ib, caption=up.name, width=200)
-            elif t: st.text(t[:1000])
-
+# Riwayat chat
 for msg in st.session_state.messages:
-    with st.chat_message(msg["role"]):
-        if msg["role"] == "assistant" and msg["content"] == st.session_state.last_report and st.session_state.last_report:
-            st.markdown('<div class="steps-box">✅ Perencanaan selesai<br>✅ Pencarian web selesai<br>✅ Eksekusi Python selesai<br>✅ Jawaban dibuat</div>', unsafe_allow_html=True)
-        st.markdown(msg["content"])
-        if msg["role"] == "assistant" and msg["content"] == st.session_state.last_report:
-            if st.session_state.last_plot:
-                st.image(st.session_state.last_plot, caption="Grafik Python")
-            if st.session_state.last_image:
-                st.image(st.session_state.last_image, caption="Gambar AI")
+    st.markdown(bubble_html(msg["role"], msg["content"]), unsafe_allow_html=True)
 
-if st.session_state.battle:
-    st.markdown("---")
-    st.markdown("### ⚔️ Arena Battle - Pilih Pemenang")
-    ca, cb = st.columns(2)
-    with ca:
-        with st.container(border=True):
-            st.markdown("**🅰️ Model A - Hemat**")
-            st.markdown(st.session_state.battle["a"])
-            if st.session_state.battle.get("plot_a"):
-                st.image(st.session_state.battle["plot_a"], caption="Grafik A")
-    with cb:
-        with st.container(border=True):
-            st.markdown("**🅱️ Model B - Pintar**")
-            st.markdown(st.session_state.battle["b"])
-            if st.session_state.battle.get("plot_b"):
-                st.image(st.session_state.battle["plot_b"], caption="Grafik B")
-    v1, v2, v3 = st.columns(3)
-    with v1:
-        if st.button("👍 A Menang"): st.success("Kamu pilih A menang!")
-    with v2:
-        if st.button("🤝 Seri"): st.info("Hasil seri!")
-    with v3:
-        if st.button("👍 B Menang"): st.success("Kamu pilih B menang!")
+# Input
+typed = st.chat_input("Tulis pesan… (Enter untuk kirim)")
 
-if st.session_state.last_report:
-    c1, c2, c3 = st.columns(3)
-    with c1: st.download_button("📥 .MD", st.session_state.last_report, "jawaban.md")
-    with c2: st.download_button("📥 .PDF", buat_pdf_bytes(st.session_state.last_report), "jawaban.pdf")
-    with c3:
-        if st.button("🔊 Suara"):
-            with st.spinner("Membuat suara..."):
-                st.session_state.last_audio = text_to_speech(st.session_state.last_report)
-    c4, c5, c6 = st.columns(3)
-    with c4: st.download_button("📥 .DOCX", buat_docx_bytes(st.session_state.last_report), "jawaban.docx")
-    with c5: st.download_button("📥 .XLSX", buat_excel_bytes(st.session_state.last_report), "jawaban.xlsx")
-    with c6:
-        if st.session_state.last_image:
-            st.download_button("🖼️ Gambar", st.session_state.last_image, "gambar.png", mime="image/png")
-    if st.session_state.last_audio:
-        st.audio(st.session_state.last_audio, format="audio/mp3")
-
-if hasattr(st, "audio_input"):
-    audio = st.audio_input("🎤 Ketuk mic untuk merekam, bicara, lalu berhenti")
-    if audio:
-        try:
-            audio_bytes = audio.read() if hasattr(audio, "read") else bytes(audio)
-            h = hash(audio_bytes)
-            if st.session_state.get("last_audio_hash") != h:
-                st.session_state.last_audio_hash = h
-                with st.spinner("Mendengarkan..."):
-                    import speech_recognition as sr
-                    with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-                        f.write(audio_bytes); fname = f.name
-                    r = sr.Recognizer()
-                    with sr.AudioFile(fname) as source:
-                        data = r.record(source)
-                        text = r.recognize_google(data, language="id-ID")
-                    st.session_state.pending_prompt = text
-                    st.rerun()
-        except Exception as e:
-            st.error(f"Gagal dengar: {e}")
-
-prompt = None
-if st.session_state.get("pending_prompt"):
-    prompt = st.session_state.pop("pending_prompt")
-    st.session_state.messages.append({"role":"user","content":prompt})
-    st.session_state.tasks.append(prompt)
-
-text_input = st.chat_input("Tulis tugas apa saja...")
-if text_input:
-    prompt = text_input
-    st.session_state.messages.append({"role":"user","content":prompt})
-    st.session_state.tasks.append(prompt)
+prompt = st.session_state.send_queue
+if prompt:
+    st.session_state.send_queue = None
+elif typed:
+    prompt = typed
 
 if prompt:
-    if not api_key:
-        st.error("Isi API Key dulu")
-    elif is_minta_gambar(prompt):
-        with st.spinner("🎨 Membuat gambar... tunggu 20 detik"):
-            try:
-                img = buat_gambar(prompt)
-                jawaban = f"Berikut gambar untuk: **{prompt}**"
-                st.session_state.last_image = img
-                st.session_state.last_plot = None
-                st.session_state.battle = None
-                st.session_state.messages.append({"role":"assistant","content":jawaban})
-                st.session_state.last_report = jawaban
-                st.session_state.last_audio = None
-                st.rerun()
-            except Exception as e:
-                st.error(f"Gambar gagal: {e}")
-    elif battle_mode:
-        with st.spinner("⚔️ Arena Battle: 2 model menjawab... tunggu 60-90 detik"):
-            try:
-                from google import genai
-                client = genai.Client(api_key=api_key)
-                web = cari_web(prompt)
-                history = "\n".join([f"{m['role']}: {m['content'][:600]}" for m in st.session_state.messages[-7:-1]])
-                file_ctx = st.session_state.uploaded_text[:6000] if st.session_state.uploaded_text else "Tidak ada file"
-                full = f"Riwayat chat:\n{history}\n\nFile upload:\n{file_ctx}\n\nPertanyaan: {prompt}\n\nWeb:\n{web}\n\nJawab lengkap Bahasa Indonesia. Jika perlu hitungan/grafik, sertakan kode Python dalam blok kode python."
-                resp_a = panggil_gemini(client, "gemini-3.5-flash-lite", full)
-                resp_b = panggil_gemini(client, "gemini-3.5-flash", full)
-                jawaban_a = resp_a.text
-                jawaban_b = resp_b.text
-                plot_a = None; plot_b = None
-                code_a = extract_code(jawaban_a)
-                if code_a:
-                    out, plot_a = run_python(code_a)
-                    if out: jawaban_a += f"\n\nHasil Python A:\n{out}\n"
-                code_b = extract_code(jawaban_b)
-                if code_b:
-                    out, plot_b = run_python(code_b)
-                    if out: jawaban_b += f"\n\nHasil Python B:\n{out}\n"
-                st.session_state.battle = {"a": jawaban_a, "b": jawaban_b, "plot_a": plot_a, "plot_b": plot_b}
-                st.session_state.last_report = f"Model A:\n{jawaban_a}\n\nModel B:\n{jawaban_b}"
-                st.session_state.last_plot = plot_a
-                st.session_state.last_image = None
-                st.session_state.last_audio = None
-                st.rerun()
-            except Exception as e:
-                st.error(str(e))
+    if not has_key:
+        st.markdown(
+            '<div class="err">⚠️ <b>API key belum diisi.</b> Tempel key Unlid gratis di '
+            f'<a href="{KEY_URL}" target="_blank">sidebar kiri</a> '
+            "(daftar di console.unlid.ai).</div>",
+            unsafe_allow_html=True,
+        )
     else:
-        with st.spinner("Step 1/4: Planning & Eksekusi... tunggu 30-60 detik"):
-            try:
-                from google import genai
-                client = genai.Client(api_key=api_key)
-                web = cari_web(prompt)
-                history = "\n".join([f"{m['role']}: {m['content'][:600]}" for m in st.session_state.messages[-7:-1]])
-                file_ctx = st.session_state.uploaded_text[:6000] if st.session_state.uploaded_text else "Tidak ada file"
-                full = f"Riwayat chat sebelumnya:\n{history}\n\nIsi file upload ({st.session_state.uploaded_name}):\n{file_ctx}\n\nPertanyaan baru: {prompt}\n\nHasil pencarian web:\n{web}\n\nJawab lengkap Bahasa Indonesia, ingat riwayat di atas. Jika ada file, jawab berdasarkan file. Jika perlu hitungan/grafik, sertakan kode Python dalam blok kode python."
-                if st.session_state.uploaded_image_bytes:
-                    try:
-                        from google.genai import types
-                        part = types.Part.from_bytes(data=st.session_state.uploaded_image_bytes, mime_type=st.session_state.uploaded_image_mime)
-                        resp = panggil_gemini(client, model_name, [full, part])
-                    except:
-                        resp = panggil_gemini(client, model_name, full)
-                else:
-                    resp = panggil_gemini(client, model_name, full)
-                jawaban = resp.text
-                code = extract_code(jawaban)
-                if code:
-                    out, plot_bytes = run_python(code)
-                    if out: jawaban += f"\n\nHasil Python:\n{out}\n"
-                    st.session_state.last_plot = plot_bytes
-                else:
-                    st.session_state.last_plot = None
-                st.session_state.last_image = None
-                st.session_state.battle = None
-                st.session_state.messages.append({"role":"assistant","content":jawaban})
-                st.session_state.last_report = jawaban
-                st.session_state.last_audio = None
-                st.rerun()
-            except Exception as e:
-                st.error(str(e))
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        st.markdown(bubble_html("user", prompt), unsafe_allow_html=True)
+
+        placeholder = st.empty()
+        placeholder.markdown(bubble_html("assistant", TYPING_HTML), unsafe_allow_html=True)
+
+        try:
+            client = OpenAI(base_url=UNLID_BASE_URL, api_key=st.session_state.api_key)
+            messages = []
+            if st.session_state.get("system_prompt", "").strip():
+                messages.append(
+                    {"role": "system", "content": st.session_state.system_prompt.strip()}
+                )
+            messages += [
+                {"role": m["role"], "content": m["content"]}
+                for m in st.session_state.messages
+            ]
+
+            stream = client.chat.completions.create(
+                model=st.session_state.model,
+                messages=messages,
+                temperature=st.session_state.get("temperature", 0.7),
+                stream=True,
+            )
+
+            full = ""
+            for chunk in stream:
+                choices = getattr(chunk, "choices", None) or []
+                if choices and choices[0].delta.content:
+                    full += choices[0].delta.content
+                    placeholder.markdown(
+                        bubble_html("assistant", full), unsafe_allow_html=True
+                    )
+
+            if not full.strip():
+                full = "⚠️ Balasan kosong — coba kirim ulang."
+
+            st.session_state.messages.append({"role": "assistant", "content": full})
+
+        except Exception as e:  # noqa: BLE001
+            msg = f"⚠️ **Error:** `{e}`"
+            placeholder.markdown(bubble_html("assistant", msg), unsafe_allow_html=True)
+            st.session_state.messages.append({"role": "assistant", "content": msg})
