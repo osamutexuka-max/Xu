@@ -29,6 +29,12 @@ PROVIDERS = [
         "model": "deepseek-v4.1-flash-abliterated:free",
     },
     {
+        "name": "AbliteratedAI",
+        "base_url": "https://api.abliteratedai.io/v1",
+        "secret": "ABLITERATEDAI_API_KEY",
+        "model": "deepseek-v4.1-flash-abliterated",
+    },
+    {
         "name": "Inferway",
         "base_url": "https://api.inferway.ai/v1",
         "secret": "INFERWAY_API_KEY",
