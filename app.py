@@ -39,6 +39,16 @@ PROVIDERS = [
         "ctx_chars": 60000,
     },
     {
+        # Tanpa daftar: tier anonim publik (20.000 request/hari per IP, 10 juta token/hari)
+        "name": "FLM",
+        "base_url": "https://flm.stonech.at/v1",
+        "secret": "FLM_API_KEY",
+        "key_default": "flm_anonymous",
+        "model": "auto",
+        "max_tokens": 8192,
+        "ctx_chars": 100000,
+    },
+    {
         "name": "Inferway",
         "base_url": "https://api.inferway.ai/v1",
         "secret": "INFERWAY_API_KEY",
@@ -167,7 +177,7 @@ def _key_for(provider: dict) -> str:
         value = st.secrets.get(name, "")
     except Exception:  # noqa: BLE001 - tidak ada secrets.toml saat lokal
         value = ""
-    return (value or os.environ.get(name, "")).strip()
+    return (value or os.environ.get(name, "") or provider.get("key_default", "")).strip()
 
 
 ACTIVE = [(p, k) for p, k in ((p, _key_for(p)) for p in PROVIDERS) if k]
@@ -407,46 +417,60 @@ if prompt and ACTIVE:
             finish, saw_reasoning = None, False
             last_save = 0.0
             errors = []
+            done = False
             for provider, key in ACTIVE:
-                answer["content"], answer["via"] = "", None
-                finish, saw_reasoning = None, False
-                try:
-                    # max_retries=0: langsung pindah ke provider berikutnya, tanpa retry bawaan SDK
-                    client = OpenAI(base_url=provider["base_url"], api_key=key,
-                                    max_retries=0, timeout=60.0)
-                    stream = client.chat.completions.create(
-                        model=provider["model"],
-                        messages=_payload(provider["ctx_chars"]),
-                        temperature=0.7,
-                        max_tokens=provider["max_tokens"],
-                        stream=True,
-                    )
-                    for part in stream:
-                        if not part.choices:
-                            continue
-                        choice = part.choices[0]
-                        if choice.finish_reason:
-                            finish = choice.finish_reason
-                        if getattr(choice.delta, "reasoning_content", None):
-                            saw_reasoning = True
-                        if choice.delta.content:
-                            answer["content"] += choice.delta.content
-                            placeholder.markdown(answer["content"] + " ▌")
-                            # simpan jawaban sebagian berkala, supaya tetap ada
-                            # kalau halaman di-refresh atau koneksi terputus
-                            if time.time() - last_save > 2:
-                                _save()
-                                last_save = time.time()
-                    answer["via"] = provider["name"]
-                    break  # sukses
-                except Exception as e:  # noqa: BLE001
-                    errors.append(f"{provider['name']}: {str(e)[:160]}")
-                    if answer["content"]:
-                        # Sudah ada teks: disimpan dan ditandai terputus (tidak diganti provider lain)
+                for attempt in range(3):
+                    answer["content"], answer["via"] = "", None
+                    finish, saw_reasoning = None, False
+                    try:
+                        # max_retries=0: pindah provider diatur di sini, bukan oleh retry bawaan SDK
+                        client = OpenAI(base_url=provider["base_url"], api_key=key,
+                                        max_retries=0, timeout=60.0)
+                        stream = client.chat.completions.create(
+                            model=provider["model"],
+                            messages=_payload(provider["ctx_chars"]),
+                            temperature=0.7,
+                            max_tokens=provider["max_tokens"],
+                            stream=True,
+                        )
+                        for part in stream:
+                            if not part.choices:
+                                continue
+                            choice = part.choices[0]
+                            if choice.finish_reason:
+                                finish = choice.finish_reason
+                            if getattr(choice.delta, "reasoning_content", None):
+                                saw_reasoning = True
+                            if choice.delta.content:
+                                answer["content"] += choice.delta.content
+                                placeholder.markdown(answer["content"] + " ▌")
+                                # simpan jawaban sebagian berkala, supaya tetap ada
+                                # kalau halaman di-refresh atau koneksi terputus
+                                if time.time() - last_save > 2:
+                                    _save()
+                                    last_save = time.time()
                         answer["via"] = provider["name"]
-                        answer["cut"] = True
-                        break
-                    continue  # belum ada teks: apa pun errornya (kuota, key, server), coba provider berikutnya
+                        done = True
+                        break  # sukses
+                    except Exception as e:  # noqa: BLE001
+                        if answer["content"]:
+                            # Sudah ada teks: disimpan dan ditandai terputus (tidak diganti provider lain)
+                            errors.append(f"{provider['name']}: {str(e)[:160]}")
+                            answer["via"] = provider["name"]
+                            answer["cut"] = True
+                            done = True
+                            break
+                        # Sibuk sementara (503 / 429 "temporarily"): coba lagi provider yang sama setelah jeda
+                        status = getattr(e, "status_code", None)
+                        msg = str(e).lower()
+                        busy = status == 503 or (status == 429 and "temporar" in msg)
+                        if busy and attempt < 2:
+                            time.sleep(3)
+                            continue
+                        errors.append(f"{provider['name']}: {str(e)[:160]}")
+                        break  # kuota/key/server bermasalah: pindah ke provider berikutnya
+                if done:
+                    break
             if not answer.get("via") and not answer.get("cut"):
                 answer["content"] = "⚠️ Semua provider gagal atau kuota habis.\n\n" + "\n".join(
                     f"- {x}" for x in errors
