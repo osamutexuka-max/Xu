@@ -27,24 +27,28 @@ PROVIDERS = [
         "base_url": "https://api.unlid.ai/v1",
         "secret": "UNLID_API_KEY",
         "model": "deepseek-v4.1-flash-abliterated:free",
+        "max_tokens": 8192,
     },
     {
         "name": "AbliteratedAI",
         "base_url": "https://api.abliteratedai.io/v1",
         "secret": "ABLITERATEDAI_API_KEY",
         "model": "deepseek-v4.1-flash-abliterated",
+        "max_tokens": 8192,
     },
     {
         "name": "Inferway",
         "base_url": "https://api.inferway.ai/v1",
         "secret": "INFERWAY_API_KEY",
         "model": "qwen/qwen4-35b-a3b-uncensored",
+        "max_tokens": 16384,
     },
 ]
 QUOTA_CODES = {402, 429}
 SYSTEM_PROMPT = ""  # kosongkan jika tidak perlu instruksi khusus
 STORE_KEY = "uncensored_chats_v1"
 MAX_CHATS = 30
+ACCENT = "#e2673f"
 
 SUGGESTIONS = [
     ("🧠", "Jelaskan fisika kuantum dengan bahasa sederhana"),
@@ -55,7 +59,7 @@ SUGGESTIONS = [
 
 CSS = """
 <style>
-  :root { --ink: #111111; --muted: #6b6b6b; --line: #e6e6e6; --soft: #f5f5f5; }
+  :root { --ink: #1a1a1a; --muted: #767676; --line: #e5e5e5; --soft: #f4f4f4; --accent: #e2673f; }
 
   #MainMenu, footer, .stDeployButton, [data-testid="stToolbar"],
   [data-testid="stDecoration"], [data-testid="stStatusWidget"],
@@ -64,47 +68,85 @@ CSS = """
 
   .block-container { max-width: 760px; padding-top: 1rem; padding-bottom: 7rem; }
 
-  .topbar { display: flex; align-items: center; padding: .4rem 0 1rem; }
-  .brand { font-weight: 700; font-size: 1.05rem; color: var(--ink); }
+  .topbar { display: flex; align-items: center; padding: .3rem 0 .8rem; }
+  .brand { font-weight: 700; font-size: 1.1rem; color: var(--ink); letter-spacing: -.01em; }
+  .brand .dot { color: var(--accent); margin-right: .15rem; }
 
+  /* Tombol Riwayat (popover) jadi pil */
   div[data-testid="stPopover"] button {
     border-radius: 999px !important; border: 1px solid var(--line) !important;
     background: #fff !important; color: var(--ink) !important; font-weight: 600;
   }
 
-  .hero { text-align: center; padding: 3.5rem 0 1.6rem; }
+  .hero { text-align: center; padding: 3.2rem 0 1.6rem; }
   .hero h1 { font-size: 2rem; font-weight: 700; color: var(--ink); margin: 0 0 .5rem; letter-spacing: -.02em; }
   .hero p { color: var(--muted); margin: 0; font-size: .98rem; }
 
+  /* Saran topik: satu kolom, lebar sama */
   .stButton > button {
     width: 100%; text-align: left; justify-content: flex-start;
-    border-radius: 16px !important; border: 1px solid var(--line) !important;
+    border-radius: 14px !important; border: 1px solid var(--line) !important;
     background: #fff !important; color: var(--ink) !important;
-    padding: .9rem 1rem !important; font-weight: 500; font-size: .92rem;
+    padding: .8rem 1rem !important; font-weight: 500; font-size: .93rem;
     min-height: 3rem; white-space: normal; line-height: 1.35;
     transition: background .15s, border-color .15s;
   }
   .stButton > button:hover { background: var(--soft) !important; border-color: #d4d4d4 !important; }
   .stButton > button:focus:not(:active) { box-shadow: none !important; }
 
-  [data-testid="stChatMessage"] { background: transparent; padding: .4rem 0; gap: .8rem; }
-  [data-testid="stChatMessage"] p, [data-testid="stChatMessage"] li {
-    color: var(--ink); line-height: 1.65; font-size: .97rem;
+  /* Ikon aksi di bawah balasan: tanpa kotak, kecil, abu-abu */
+  [class*="st-key-act_"] button {
+    width: auto !important; min-height: 0 !important; padding: .15rem .55rem !important;
+    border: none !important; background: transparent !important; box-shadow: none !important;
+    color: var(--muted) !important; font-size: .85rem !important; font-weight: 500 !important;
+    text-align: center !important; justify-content: center !important;
   }
+  [class*="st-key-act_"] button:hover { background: var(--soft) !important; color: var(--ink) !important; }
+
+  /* Baris ikon & top bar tetap satu baris di HP (kolom tidak bertumpuk) */
+  [data-testid="stHorizontalBlock"]:has(.topbar),
+  [class*="st-key-act_"] [data-testid="stHorizontalBlock"] {
+    flex-wrap: nowrap !important; align-items: center !important; gap: .3rem !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(.topbar) [data-testid="stColumn"],
+  [class*="st-key-act_"] [data-testid="stHorizontalBlock"] [data-testid="stColumn"] {
+    width: auto !important; min-width: 0 !important; flex: 0 0 auto !important;
+  }
+  [data-testid="stHorizontalBlock"]:has(.topbar) [data-testid="stColumn"]:first-child {
+    flex: 1 1 auto !important;
+  }
+
+  /* Kotak "respons terputus" */
+  [class*="st-key-cut_"] [data-testid="stVerticalBlockBorderWrapper"] > div { border-radius: 14px; }
+  [class*="st-key-cut_"] p { margin: 0; color: var(--ink); font-size: .92rem; }
+  [class*="st-key-cut_"] button {
+    width: 100% !important; min-height: 2.4rem !important; border-radius: 12px !important;
+    font-weight: 600 !important; padding: .4rem .8rem !important;
+  }
+
+  [data-testid="stChatMessage"] { background: transparent; padding: .5rem 0; gap: .8rem; }
+  [data-testid="stChatMessage"] p, [data-testid="stChatMessage"] li {
+    color: var(--ink); line-height: 1.7; font-size: .98rem;
+  }
+  /* Pesan user: gelembung abu-abu di kanan */
   [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) { flex-direction: row-reverse; }
   [data-testid="stChatMessage"]:has([data-testid="chatAvatarIcon-user"]) [data-testid="stMarkdownContainer"] {
-    background: var(--soft); border-radius: 18px; padding: .6rem 1rem; max-width: 85%; margin-left: auto;
+    background: var(--soft); border-radius: 20px; padding: .6rem 1.05rem; max-width: 85%; margin-left: auto;
   }
   [data-testid="stChatMessage"] [data-testid="stAvatarIcon"] { background: var(--soft); }
 
   div[data-testid="stBottom"] > div { background: #fff; }
+  /* Kotak input bulat seperti arena/uncutgpt */
   div[data-testid="stChatInput"] {
-    border: 1px solid #d9d9d9; border-radius: 22px;
-    box-shadow: 0 6px 24px rgba(0,0,0,.06); background: #fff;
+    border: 1px solid #dcdcdc; border-radius: 28px; min-height: 3.2rem;
+    box-shadow: 0 8px 28px rgba(0,0,0,.07); background: #fff;
   }
-  div[data-testid="stChatInput"]:focus-within { border-color: #9a9a9a; box-shadow: 0 6px 24px rgba(0,0,0,.1); }
+  div[data-testid="stChatInput"]:focus-within { border-color: #a9a9a9; box-shadow: 0 8px 28px rgba(0,0,0,.11); }
+  [data-testid="stChatInputSubmitButton"]:not(:disabled) {
+    background: var(--accent) !important; color: #fff !important; border-radius: 50% !important;
+  }
 
-  .footnote { text-align: center; color: var(--muted); font-size: .75rem; margin-top: .3rem; }
+  .footnote { text-align: center; color: var(--muted); font-size: .8rem; margin-top: .6rem; }
 
   @media (max-width: 640px) {
     .hero h1 { font-size: 1.6rem; }
@@ -169,7 +211,8 @@ def _save() -> None:
         "active": st.session_state.active,
         "chats": st.session_state.chats[:MAX_CHATS],
     }
-    ls.setItem(STORE_KEY, json.dumps(payload, ensure_ascii=False), key="save_chats")
+    # Kunci harus unik per panggilan: satu run bisa menyimpan beberapa kali
+    ls.setItem(STORE_KEY, json.dumps(payload, ensure_ascii=False), key=f"save_{uuid.uuid4().hex[:8]}")
 
 
 # ---------- Callback ----------
@@ -203,10 +246,14 @@ def _delete_cb() -> None:
     _save()
 
 
-def _copy_box(text: str) -> None:
-    """Kotak salin: st.code punya tombol copy bawaan di pojok kanan atas."""
-    with st.expander("📋 Salin jawaban"):
-        st.code(text, language=None, wrap_lines=True)
+def _retry_cb() -> None:
+    """Buang jawaban terakhir (yang terputus/ingin diulang) lalu kirim ulang pertanyaannya."""
+    chat = _current()
+    if chat["messages"] and chat["messages"][-1]["role"] == "assistant":
+        chat["messages"].pop()
+    if chat["messages"] and chat["messages"][-1]["role"] == "user":
+        st.session_state.pending = chat["messages"].pop()["content"]
+    _save()
 
 
 def _chat_markdown(c: dict) -> str:
@@ -219,12 +266,51 @@ def _chat_markdown(c: dict) -> str:
     return "\n".join(lines)
 
 
+def _is_cut(m: dict) -> bool:
+    """Jawaban yang terputus: stream berhenti di tengah, atau halaman di-refresh saat menulis."""
+    if m["role"] != "assistant":
+        return False
+    if m.get("cut"):
+        return True
+    return bool(m["content"]) and not m.get("via") and not m["content"].startswith("⚠️")
+
+
+def _render_meta(msg: dict, idx: int, is_last: bool) -> None:
+    """Catatan, ikon aksi (salin/ulangi), atau kotak 'respons terputus' di bawah balasan."""
+    for note in msg.get("notes", []):
+        st.caption(note)
+
+    if _is_cut(msg):
+        with st.container(key=f"cut_{idx}", border=True):
+            c1, c2 = st.columns([3, 2], vertical_alignment="center")
+            with c1:
+                st.markdown("ⓘ Respons ini terputus. Teks yang tersimpan masih ada.")
+            with c2:
+                st.button("Coba lagi", key=f"retry_{idx}", on_click=_retry_cb,
+                          disabled=not ACTIVE or not is_last)
+        return
+
+    if msg.get("via"):
+        with st.container(key=f"act_{idx}"):
+            c1, c2, _ = st.columns([1.3, 1.3, 3])
+            with c1:
+                with st.popover("📋 Salin"):
+                    st.code(msg["content"], language=None, wrap_lines=True)
+            if is_last:
+                with c2:
+                    st.button("🔄 Ulangi", key=f"retry_{idx}", on_click=_retry_cb,
+                              type="tertiary", disabled=not ACTIVE)
+        st.caption(f"Dijawab oleh {msg['via']}")
+
+
 # ---------- Top bar ----------
 chat = _current()
-col_brand, col_hist = st.columns([4, 1], vertical_alignment="center")
+col_brand, col_new, col_hist = st.columns([6, 1.2, 2], vertical_alignment="center")
 with col_brand:
-    st.markdown('<div class="topbar"><span class="brand">🔥 Uncensored Chat</span></div>',
+    st.markdown('<div class="topbar"><span class="brand"><span class="dot">●</span>Uncensored Chat</span></div>',
                 unsafe_allow_html=True)
+with col_new:
+    st.button("✏️", key="new_chat_top", on_click=_new_chat_cb, type="tertiary", help="Chat baru")
 with col_hist:
     with st.popover("🕘 Riwayat", use_container_width=True):
         st.button("➕ Chat baru", on_click=_new_chat_cb, use_container_width=True)
@@ -238,6 +324,15 @@ with col_hist:
                 args=(c["id"],),
                 use_container_width=True,
             )
+        if chat["messages"]:
+            st.download_button(
+                "⬇️ Unduh chat ini (.md)",
+                data=_chat_markdown(chat),
+                file_name=f"chat-{chat['id']}.md",
+                mime="text/markdown",
+                use_container_width=True,
+                key="dl_chat",
+            )
         if len(st.session_state.chats) > 1 or chat["messages"]:
             st.button("🗑 Hapus chat ini", on_click=_delete_cb, use_container_width=True)
 
@@ -250,31 +345,36 @@ st.session_state.pending = None
 if not chat["messages"] and not prompt:
     st.markdown(
         '<div class="hero"><h1>Apa yang ingin kamu tanyakan?</h1>'
-        "<p>Pilih salah satu topik, atau ketik pertanyaanmu di bawah. "
-        "Chat kamu tersimpan di browser ini.</p></div>",
+        "<p>Pilih salah satu topik, atau ketik pertanyaanmu di bawah.</p></div>",
         unsafe_allow_html=True,
     )
-    if not ACTIVE:
+    # Catatan untuk pemilik app: hanya muncul kalau URL diberi ?dev=1
+    if not ACTIVE and st.query_params.get("dev"):
         st.info("Belum ada API key. Tambahkan `UNLID_API_KEY` atau `INFERWAY_API_KEY` di Secrets.")
-    cols = st.columns(2)
     for i, (icon, text) in enumerate(SUGGESTIONS):
-        cols[i % 2].button(f"{icon}  {text}", key=f"chip_{i}", on_click=_queue, args=(text,),
-                           disabled=not ACTIVE)
+        st.button(f"{icon}  {text}", key=f"chip_{i}", on_click=_queue, args=(text,),
+                  disabled=not ACTIVE)
 
 # ---------- Riwayat chat aktif ----------
-for msg in chat["messages"]:
-    avatar = "🧑" if msg["role"] == "user" else "🔥"
-    with st.chat_message(msg["role"], avatar=avatar):
-        st.markdown(msg["content"])
-        if msg.get("via"):
-            st.caption(f"Dijawab oleh {msg['via']}")
+for idx, msg in enumerate(chat["messages"]):
+    if msg["role"] == "user":
+        with st.chat_message("user", avatar="🧑"):
+            st.markdown(msg["content"])
+    else:
+        with st.chat_message("assistant", avatar="🔥"):
+            st.markdown(msg["content"])
+            _render_meta(msg, idx, is_last=(idx == len(chat["messages"]) - 1))
 
 
 def _payload() -> list:
     msgs = []
     if SYSTEM_PROMPT.strip():
         msgs.append({"role": "system", "content": SYSTEM_PROMPT.strip()})
-    msgs += [{"role": m["role"], "content": m["content"]} for m in chat["messages"]]
+    msgs += [
+        {"role": m["role"], "content": m["content"]}
+        for m in chat["messages"]
+        if m["content"] and not m["content"].startswith("⚠️")
+    ]
     return msgs
 
 
@@ -284,47 +384,75 @@ if prompt and ACTIVE:
         chat["title"] = prompt[:40] + ("…" if len(prompt) > 40 else "")
     chat["messages"].append({"role": "user", "content": prompt})
     chat["updated"] = time.time()
+    _save()  # pesan user langsung tersimpan, sebelum jawaban mulai
     with st.chat_message("user", avatar="🧑"):
         st.markdown(prompt)
 
-    reply, used = "", None
-    with st.chat_message("assistant", avatar="🔥"):
-        placeholder = st.empty()
-        for provider, key in ACTIVE:
-            try:
-                client = OpenAI(base_url=provider["base_url"], api_key=key)
-                stream = client.chat.completions.create(
-                    model=provider["model"],
-                    messages=_payload(),
-                    temperature=0.7,
-                    stream=True,
+    # Jawaban ditambahkan ke riwayat sejak awal lalu diisi bertahap,
+    # supaya teks tidak hilang kalau stream putus atau halaman dijalankan ulang.
+    answer = {"role": "assistant", "content": "", "via": None, "notes": []}
+    chat["messages"].append(answer)
+    try:
+        with st.chat_message("assistant", avatar="🔥"):
+            placeholder = st.empty()
+            finish, saw_reasoning = None, False
+            last_save = 0.0
+            for provider, key in ACTIVE:
+                answer["content"], answer["via"] = "", None
+                finish, saw_reasoning = None, False
+                try:
+                    client = OpenAI(base_url=provider["base_url"], api_key=key)
+                    stream = client.chat.completions.create(
+                        model=provider["model"],
+                        messages=_payload(),
+                        temperature=0.7,
+                        max_tokens=provider["max_tokens"],
+                        stream=True,
+                    )
+                    for part in stream:
+                        if not part.choices:
+                            continue
+                        choice = part.choices[0]
+                        if choice.finish_reason:
+                            finish = choice.finish_reason
+                        if getattr(choice.delta, "reasoning_content", None):
+                            saw_reasoning = True
+                        if choice.delta.content:
+                            answer["content"] += choice.delta.content
+                            placeholder.markdown(answer["content"] + " ▌")
+                            # simpan jawaban sebagian berkala, supaya tetap ada
+                            # kalau halaman di-refresh atau koneksi terputus
+                            if time.time() - last_save > 2:
+                                _save()
+                                last_save = time.time()
+                    answer["via"] = provider["name"]
+                    break  # sukses
+                except Exception as e:  # noqa: BLE001
+                    if getattr(e, "status_code", None) in QUOTA_CODES and not answer["content"]:
+                        continue  # kuota habis: coba provider berikutnya
+                    if answer["content"]:
+                        # Teks yang sudah tampil tetap disimpan, ditandai terputus
+                        answer["via"] = provider["name"]
+                        answer["cut"] = True
+                    else:
+                        answer["content"] = f"⚠️ Error ({provider['name']}): {e}"
+                    break
+            else:
+                answer["content"] = "⚠️ Kuota semua provider sudah habis. Coba lagi setelah reset pukul 00:00 UTC."
+
+            if finish == "length":
+                answer["notes"].append(
+                    "⚠️ Jawaban terpotong karena batas panjang output. Minta lanjutannya, atau pakai provider lain."
                 )
-                reply, used = "", provider["name"]
-                for part in stream:
-                    if part.choices and part.choices[0].delta.content:
-                        reply += part.choices[0].delta.content
-                        placeholder.markdown(reply + " ▌")
-                break  # sukses
-            except Exception as e:  # noqa: BLE001
-                if getattr(e, "status_code", None) in QUOTA_CODES:
-                    reply, used = "", None
-                    continue  # kuota habis: coba provider berikutnya
-                reply, used = f"⚠️ Error ({provider['name']}): {e}", None
-                break
-        else:
-            reply = "⚠️ Kuota semua provider sudah habis. Coba lagi setelah reset pukul 00:00 UTC."
+            if not answer["content"] and saw_reasoning:
+                answer["notes"].append(
+                    "⚠️ Model hanya sempat berpikir, jawaban belum keluar sebelum batas output habis."
+                )
 
-        placeholder.markdown(reply or "_(balasan kosong, coba kirim ulang)_")
-        if used:
-            st.caption(f"Dijawab oleh {used}")
-
-    chat["messages"].append({
-        "role": "assistant",
-        "content": reply or "_(balasan kosong)_",
-        "via": used,
-    })
-    chat["updated"] = time.time()
-    _save()
+            placeholder.markdown(answer["content"] or "_(balasan kosong, coba kirim ulang)_")
+            _render_meta(answer, len(chat["messages"]) - 1, is_last=True)
+    finally:
+        _save()
 
 st.markdown('<div class="footnote">Jawaban dari model AI bisa keliru. Cek ulang info penting.</div>',
             unsafe_allow_html=True)
