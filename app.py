@@ -15,7 +15,7 @@ import time
 import uuid
 
 import streamlit as st
-from openai import OpenAI
+from openai import DefaultHttpxClient, OpenAI
 from streamlit_local_storage import LocalStorage
 
 st.set_page_config(page_title="Uncensored Chat", page_icon="🔥", layout="centered")
@@ -94,6 +94,16 @@ PROVIDERS = [
         "model": "koboldcpp/Qwen3.5-35B-A3B-heretic-v2",
         "max_tokens": 4096,
         "ctx_chars": 30000,
+    },
+    {
+        # Tanpa key dan tanpa akun. Jatah 10 pesan/hari per IP, dibagi semua pengunjung.
+        "name": "deRouter",
+        "base_url": "https://api.derouter.app/v1",
+        "no_auth": True,  # server menolak header Authorization berisi teks sembarang
+        "key_default": "tanpa-key",
+        "model": "default",  # Gemma 4 31B Heretic
+        "max_tokens": 1024,
+        "ctx_chars": 20000,
     },
 ]
 QUOTA_CODES = {402, 429}
@@ -464,8 +474,15 @@ if prompt and ACTIVE:
                     finish, saw_reasoning = None, False
                     try:
                         # max_retries=0: pindah provider diatur di sini, bukan oleh retry bawaan SDK
+                        http = None
+                        if provider.get("no_auth"):
+                            def _strip_auth(req):
+                                if "authorization" in req.headers:
+                                    del req.headers["authorization"]
+                            http = DefaultHttpxClient(event_hooks={"request": [_strip_auth]})
                         client = OpenAI(base_url=provider["base_url"], api_key=key,
-                                        max_retries=0, timeout=provider.get("timeout", 60.0))
+                                        max_retries=0, timeout=provider.get("timeout", 60.0),
+                                        http_client=http)
                         stream = client.chat.completions.create(
                             model=provider["model"],
                             messages=_payload(provider["ctx_chars"]),
