@@ -388,16 +388,6 @@ with col_hist:
         if len(st.session_state.chats) > 1 or chat["messages"]:
             st.button("🗑 Hapus chat ini", on_click=_delete_cb, use_container_width=True)
 
-# ---------- Pilih AI (manual) ----------
-if ACTIVE:
-    st.selectbox(
-        "Pilih AI",
-        options=[p["name"] for p, _ in ACTIVE],
-        key="picked",
-        label_visibility="collapsed",
-        format_func=lambda n: f"🤖 {n}",
-    )
-
 # ---------- Input ----------
 typed = st.chat_input("Tanyakan apa saja…", disabled=not ACTIVE)
 prompt = st.session_state.pending or typed
@@ -539,6 +529,16 @@ if prompt and ACTIVE:
             _render_meta(answer, len(chat["messages"]) - 1, is_last=True)
     finally:
         _save()
+
+# ---------- Pilih AI (manual), dekat catatan kaki ----------
+if ACTIVE:
+    st.selectbox(
+        "Pilih AI",
+        options=[p["name"] for p, _ in ACTIVE],
+        key="picked",
+        label_visibility="collapsed",
+        format_func=lambda n: f"🤖 {n}",
+    )
 
 st.markdown('<div class="footnote">Jawaban dari model AI bisa keliru. Cek ulang info penting.</div>',
             unsafe_allow_html=True)
