@@ -91,7 +91,7 @@ PROVIDERS = [
         "base_url": "https://oai.aihorde.net/v1",
         "secret": "AIHORDE_API_KEY",
         "key_default": "0000000000",
-        "model": "koboldcpp/Synchopate-Qwen4-35B-A3B-Abliterated-MaxQ-16GB",
+        "model": "koboldcpp/Qwen3.5-35B-A3B-heretic-v2",
         "max_tokens": 4096,
         "ctx_chars": 30000,
     },
