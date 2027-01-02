@@ -99,6 +99,7 @@ PROVIDERS = [
         # Tanpa key dan tanpa akun. Jatah 10 pesan/hari per IP, dibagi semua pengunjung.
         "name": "deRouter",
         "base_url": "https://api.derouter.app/v1",
+        "secret": "DEROUTER_API_KEY",  # tidak dipakai; ada supaya _key_for tidak error
         "no_auth": True,  # server menolak header Authorization berisi teks sembarang
         "key_default": "tanpa-key",
         "model": "default",  # Gemma 4 31B Heretic
