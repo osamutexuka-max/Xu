@@ -26,7 +26,7 @@ PROVIDERS = [
         "name": "UncensoredLabs",
         "base_url": "https://uncensoredlabs.dev/v1",
         "secret": "UNCENSOREDLABS_API_KEY",
-        "model": "qwen4-35b-a3b-abliterated:free",
+        "model": "deepseek-v4.1-flash-1214-abliterated",
         "max_tokens": 8192,
         "ctx_chars": 150000,
     },
