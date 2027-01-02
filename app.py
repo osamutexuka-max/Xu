@@ -3,8 +3,7 @@ Uncensored Chat — tampilan sederhana dengan riwayat chat tersimpan di browser.
 
 • Riwayat disimpan di localStorage browser masing-masing pengunjung,
   jadi chat tidak hilang saat halaman di-refresh.
-• Urutan provider: Unlid dulu, lalu Inferway. Kalau kuota habis,
-  otomatis pindah ke provider berikutnya.
+• Pilih AI sendiri lewat menu di atas chat. Tidak ada pindah otomatis.
 
 API key diambil dari Streamlit Secrets (atau env var):
   UNLID_API_KEY, INFERWAY_API_KEY
@@ -45,6 +44,36 @@ PROVIDERS = [
         "secret": "MALIBU_API_KEY",
         "model": "glm-5.3-flash-uncensored",
         "max_tokens": 2048,  # node komunitas lambat; batas streaming 180 detik
+        "ctx_chars": 60000,
+    },
+    {
+        # Tanpa daftar: tier anonim publik (20.000 request/hari per IP, 10 juta token/hari)
+        "name": "FLM",
+        "base_url": "https://flm.stonech.at/v1",
+        "secret": "FLM_API_KEY",
+        "key_default": "flm_anonymous",
+        "model": "auto",
+        "max_tokens": 8192,
+        "ctx_chars": 100000,
+    },
+    {
+        # Tanpa daftar: 10.000 request/hari per IP, tanpa key
+        "name": "free-ai",
+        "base_url": "https://api.freekeyaiapi.com/v1",
+        "secret": "FREEAI_API_KEY",
+        "key_default": "free",
+        "model": "free-ai",
+        "max_tokens": 8192,
+        "ctx_chars": 60000,
+    },
+    {
+        # Tanpa daftar: 10.000 request/hari per IP, 10 juta token/hari, tanpa key
+        "name": "APIsFreeLLM",
+        "base_url": "https://api.apisfreellm.com/v1",
+        "secret": "APISFREELLM_API_KEY",
+        "key_default": "free",
+        "model": "free-ai",
+        "max_tokens": 8192,
         "ctx_chars": 60000,
     },
     {
@@ -359,6 +388,16 @@ with col_hist:
         if len(st.session_state.chats) > 1 or chat["messages"]:
             st.button("🗑 Hapus chat ini", on_click=_delete_cb, use_container_width=True)
 
+# ---------- Pilih AI (manual) ----------
+if ACTIVE:
+    st.selectbox(
+        "Pilih AI",
+        options=[p["name"] for p, _ in ACTIVE],
+        key="picked",
+        label_visibility="collapsed",
+        format_func=lambda n: f"🤖 {n}",
+    )
+
 # ---------- Input ----------
 typed = st.chat_input("Tanyakan apa saja…", disabled=not ACTIVE)
 prompt = st.session_state.pending or typed
@@ -409,6 +448,7 @@ def _payload(max_chars: int) -> list:
 
 # ---------- Kirim ke provider ----------
 if prompt and ACTIVE:
+    SEL = [(p, k) for p, k in ACTIVE if p["name"] == st.session_state.get("picked")] or ACTIVE[:1]
     if not chat["messages"]:
         chat["title"] = prompt[:40] + ("…" if len(prompt) > 40 else "")
     chat["messages"].append({"role": "user", "content": prompt})
@@ -428,7 +468,7 @@ if prompt and ACTIVE:
             last_save = 0.0
             errors = []
             done = False
-            for provider, key in ACTIVE:
+            for provider, key in SEL:
                 for attempt in range(3):
                     answer["content"], answer["via"] = "", None
                     finish, saw_reasoning = None, False
@@ -482,13 +522,13 @@ if prompt and ACTIVE:
                 if done:
                     break
             if not answer.get("via") and not answer.get("cut"):
-                answer["content"] = "⚠️ Semua provider gagal atau kuota habis.\n\n" + "\n".join(
+                answer["content"] = "⚠️ AI yang dipilih gagal atau kuota habis.\n\n" + "\n".join(
                     f"- {x}" for x in errors
-                ) + "\n\nCoba lagi nanti. Kuota gratis reset pukul 00:00 UTC."
+                ) + "\n\nPilih AI lain di atas lalu coba lagi. Kuota gratis reset pukul 00:00 UTC."
 
             if finish == "length":
                 answer["notes"].append(
-                    "⚠️ Jawaban terpotong karena batas panjang output. Minta lanjutannya, atau pakai provider lain."
+                    "⚠️ Jawaban terpotong karena batas panjang output. Minta lanjutannya, atau pilih AI lain."
                 )
             if not answer["content"] and saw_reasoning:
                 answer["notes"].append(
