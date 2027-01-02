@@ -48,16 +48,6 @@ PROVIDERS = [
         "ctx_chars": 60000,
     },
     {
-        # Tanpa daftar: tier anonim publik (20.000 request/hari per IP, 10 juta token/hari)
-        "name": "FLM",
-        "base_url": "https://flm.stonech.at/v1",
-        "secret": "FLM_API_KEY",
-        "key_default": "flm_anonymous",
-        "model": "auto",
-        "max_tokens": 8192,
-        "ctx_chars": 100000,
-    },
-    {
         # Tanpa daftar: 10.000 request/hari per IP, 10 juta token/hari, tanpa key
         "name": "APIsFreeLLM",
         "base_url": "https://api.apisfreellm.com/v1",
