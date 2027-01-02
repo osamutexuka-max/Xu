@@ -465,7 +465,7 @@ if prompt and ACTIVE:
                     try:
                         # max_retries=0: pindah provider diatur di sini, bukan oleh retry bawaan SDK
                         client = OpenAI(base_url=provider["base_url"], api_key=key,
-                                        max_retries=0, timeout=60.0)
+                                        max_retries=0, timeout=provider.get("timeout", 60.0))
                         stream = client.chat.completions.create(
                             model=provider["model"],
                             messages=_payload(provider["ctx_chars"]),
